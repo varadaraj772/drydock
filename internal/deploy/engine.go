@@ -1,0 +1,556 @@
+// Package deploy implements Drydock's readiness-gated blue/green state
+// machine. Docker and Caddy are injected as interfaces so the engine can be
+// tested without a live daemon.
+package deploy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/docker"
+)
+
+// Sentinel errors returned by Deploy.
+var (
+	ErrDeployFailed = errors.New("deploy: failed")
+	ErrRolledBack   = errors.New("deploy: rolled back")
+)
+
+// Runtime is the Docker surface used by the engine.
+type Runtime interface {
+	EnsureNetwork(ctx context.Context, projectID string) (string, error)
+	EnsureImage(ctx context.Context, ref, registryAuth string) (string, error)
+	CreateAndStart(ctx context.Context, spec docker.ContainerSpec) (docker.ContainerInfo, error)
+	Inspect(ctx context.Context, id string) (docker.ContainerInfo, error)
+	Stop(ctx context.Context, id string, timeout time.Duration) error
+	Remove(ctx context.Context, id string) error
+}
+
+// Proxy is the Caddy surface used by the engine.
+type Proxy interface {
+	EnsureRoute(ctx context.Context, projectID, host, upstream string) error
+	SwapUpstream(ctx context.Context, projectID, upstream string) error
+	DeleteRoute(ctx context.Context, projectID string) error
+}
+
+// Pruner removes superseded images and stale cache after a successful deploy.
+type Pruner interface {
+	PruneProject(ctx context.Context, projectID string, retain int) error
+}
+
+// HealthMode selects the readiness probe.
+type HealthMode string
+
+const (
+	HealthHTTP HealthMode = "http"
+	HealthTCP  HealthMode = "tcp"
+)
+
+// Options tunes timings. Zero values are replaced by production defaults.
+type Options struct {
+	HealthGrace       time.Duration
+	HealthTimeout     time.Duration
+	HealthInterval    time.Duration
+	StabilityWindow   time.Duration
+	StabilityInterval time.Duration
+	DrainTimeout      time.Duration
+	RetainImages      int
+	ProberFactory     func(mode HealthMode, path string) Prober
+}
+
+// Defaults used in production.
+const (
+	DefaultHealthTimeout     = 60 * time.Second
+	DefaultHealthInterval    = time.Second
+	DefaultStabilityWindow   = 30 * time.Second
+	DefaultStabilityInterval = time.Second
+	DefaultDrainTimeout      = 10 * time.Second
+	DefaultRetainImages      = 3
+)
+
+func (o Options) normalized() Options {
+	if o.HealthTimeout <= 0 {
+		o.HealthTimeout = DefaultHealthTimeout
+	}
+	if o.HealthInterval <= 0 {
+		o.HealthInterval = DefaultHealthInterval
+	}
+	if o.StabilityWindow <= 0 {
+		o.StabilityWindow = DefaultStabilityWindow
+	}
+	if o.StabilityInterval <= 0 {
+		o.StabilityInterval = DefaultStabilityInterval
+	}
+	if o.DrainTimeout <= 0 {
+		o.DrainTimeout = DefaultDrainTimeout
+	}
+	if o.RetainImages <= 0 {
+		o.RetainImages = DefaultRetainImages
+	}
+	if o.ProberFactory == nil {
+		o.ProberFactory = DefaultProber
+	}
+	return o
+}
+
+// Request describes one deployment attempt. Env must contain decrypted runtime
+// variables only; build-time variables are not passed here.
+type Request struct {
+	ProjectID    string
+	DeploymentID string
+	ImageRef     string
+	CommitSHA    string
+	Host         string
+	Env          []string
+	RegistryAuth string
+	HealthMode   HealthMode
+	HealthPath   string
+}
+
+// Engine executes deployments.
+type Engine struct {
+	DB      *db.DB
+	Runtime Runtime
+	Proxy   Proxy
+	Pruner  Pruner
+	Logger  *slog.Logger
+	Options Options
+
+	lockMu sync.Mutex
+	locks  map[string]*sync.Mutex
+}
+
+// New builds an engine.
+func New(database *db.DB, runtime Runtime, proxy Proxy, opts Options) *Engine {
+	logger := slog.Default()
+	return &Engine{
+		DB:      database,
+		Runtime: runtime,
+		Proxy:   proxy,
+		Logger:  logger,
+		Options: opts.normalized(),
+		locks:   make(map[string]*sync.Mutex),
+	}
+}
+
+// Deploy drives the candidate from QUEUED to ACTIVE, or rolls it back.
+func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error) {
+	if e.DB == nil || e.Runtime == nil || e.Proxy == nil {
+		return nil, errors.New("deploy: database, runtime and proxy are required")
+	}
+	if req.ProjectID == "" {
+		return nil, errors.New("deploy: project id is required")
+	}
+	unlock := e.lockProject(req.ProjectID)
+	defer unlock()
+
+	project, err := e.DB.GetProject(ctx, req.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("deploy: load project: %w", err)
+	}
+	build, err := e.DB.GetBuildConfig(ctx, project.ID)
+	if err != nil {
+		return nil, fmt.Errorf("deploy: load build config: %w", err)
+	}
+
+	dep, err := e.prepareDeployment(ctx, project.ID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	host, err := e.ensureRoute(ctx, project.ID, req.Host)
+	if err != nil {
+		return e.fail(ctx, dep, "route", err)
+	}
+
+	previous, err := e.DB.ActiveDeployment(ctx, project.ID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return e.fail(ctx, dep, "active deployment", err)
+	}
+	if errors.Is(err, db.ErrNotFound) || (previous != nil && previous.ID == dep.ID) {
+		previous = nil
+	}
+	if previous != nil && previous.HostPort <= 0 {
+		// Without a dialable previous upstream there is nothing to roll back to.
+		previous = nil
+	}
+	if previous != nil {
+		dep.PreviousDeploymentID = previous.ID
+		if err := e.DB.SetDeploymentPrevious(ctx, dep.ID, previous.ID); err != nil {
+			return e.fail(ctx, dep, "record previous deployment", err)
+		}
+	}
+
+	if err := e.transition(ctx, dep, db.DeployQueued); err != nil {
+		return e.fail(ctx, dep, "queue", err)
+	}
+
+	// PULLING
+	if err := e.transition(ctx, dep, db.DeployPulling); err != nil {
+		return e.fail(ctx, dep, "pull state", err)
+	}
+	imageID, err := e.Runtime.EnsureImage(ctx, dep.ImageRef, req.RegistryAuth)
+	if err != nil {
+		return e.fail(ctx, dep, "pull image", err)
+	}
+	dep.ImageID = imageID
+	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
+		return e.fail(ctx, dep, "record image", err)
+	}
+	// Track the pulled image immediately so failed candidates can be pruned by
+	// a later GC pass instead of leaking on disk.
+	if err := e.DB.RecordImage(ctx, project.ID, dep.ImageRef, dep.ImageID); err != nil {
+		e.Logger.Warn("record candidate image failed", "project", project.ID, "err", err)
+	}
+
+	// STARTING_CANDIDATE
+	if err := e.transition(ctx, dep, db.DeployStarting); err != nil {
+		return e.fail(ctx, dep, "start state", err)
+	}
+	network, err := e.Runtime.EnsureNetwork(ctx, project.ID)
+	if err != nil {
+		return e.fail(ctx, dep, "network", err)
+	}
+	containerName, err := docker.ContainerName(project.ID, dep.ID)
+	if err != nil {
+		return e.fail(ctx, dep, "container name", err)
+	}
+	memory, cpus := build.MemoryBytes, build.NanoCPUs
+	if memory <= 0 {
+		memory = 512 << 20
+	}
+	if cpus <= 0 {
+		cpus = 1_000_000_000
+	}
+	info, err := e.Runtime.CreateAndStart(ctx, docker.ContainerSpec{
+		ProjectID:     project.ID,
+		DeploymentID:  dep.ID,
+		Name:          containerName,
+		Image:         dep.ImageRef,
+		Env:           req.Env,
+		NetworkName:   network,
+		ContainerPort: build.ContainerPort,
+		MemoryBytes:   memory,
+		NanoCPUs:      cpus,
+	})
+	if err != nil {
+		return e.fail(ctx, dep, "start candidate", err)
+	}
+	dep.ContainerID = info.ID
+	dep.HostPort = info.HostPort
+	if err := e.DB.SetDeploymentRuntime(ctx, dep.ID, dep.ImageRef, dep.ImageID, info.ID, info.HostPort); err != nil {
+		return e.fail(ctx, dep, "record candidate", err)
+	}
+
+	// HEALTH_CHECKING
+	if err := e.transition(ctx, dep, db.DeployHealthChecking); err != nil {
+		return e.fail(ctx, dep, "health state", err)
+	}
+	mode := req.HealthMode
+	if mode == "" {
+		mode = HealthHTTP
+	}
+	healthPath := req.HealthPath
+	if healthPath == "" {
+		healthPath = build.HealthPath
+	}
+	if healthPath == "" || healthPath == "tcp" {
+		mode = HealthTCP
+	}
+	if err := e.waitHealthy(ctx, e.Options.ProberFactory(mode, healthPath), info.HostPort); err != nil {
+		return e.fail(ctx, dep, "health check", err)
+	}
+
+	// SWITCHING_PROXY
+	if err := e.transition(ctx, dep, db.DeploySwitchingProxy); err != nil {
+		return e.fail(ctx, dep, "proxy state", err)
+	}
+	candidateDial := docker.DialAddress(info.HostPort)
+	routeRestore := func(rctx context.Context) error {
+		if previous != nil {
+			return e.Proxy.EnsureRoute(rctx, project.ID, host, docker.DialAddress(previous.HostPort))
+		}
+		return e.Proxy.DeleteRoute(rctx, project.ID)
+	}
+	switchErr := error(nil)
+	if previous != nil {
+		// Pin the route to the known-good upstream first so a failed swap can
+		// never leave traffic pointing at a half-registered candidate.
+		if err := e.Proxy.EnsureRoute(ctx, project.ID, host, docker.DialAddress(previous.HostPort)); err != nil {
+			switchErr = fmt.Errorf("pin previous upstream: %w", err)
+		} else if err := e.Proxy.SwapUpstream(ctx, project.ID, candidateDial); err != nil {
+			switchErr = err
+		}
+	} else if err := e.Proxy.EnsureRoute(ctx, project.ID, host, candidateDial); err != nil {
+		switchErr = err
+	}
+	if switchErr != nil {
+		rctx, cancel := cleanupContext()
+		if restoreErr := routeRestore(rctx); restoreErr != nil {
+			e.Logger.Error("restore previous route after failed swap", "project", project.ID, "err", restoreErr)
+		}
+		cancel()
+		return e.fail(ctx, dep, "switch proxy", switchErr)
+	}
+
+	// DRAINING_OLD: watch the new container while the old one still runs.
+	if err := e.transition(ctx, dep, db.DeployDrainingOld); err != nil {
+		return e.fail(ctx, dep, "drain state", err)
+	}
+	if err := e.monitorStability(ctx, info.ID, info.RestartCount); err != nil {
+		return e.rollback(dep, previous, host, fmt.Sprintf("post-switch stability: %v", err))
+	}
+
+	// ACTIVE
+	if previous != nil && previous.ContainerID != "" {
+		drainCtx, cancel := cleanupContext()
+		if err := e.Runtime.Stop(drainCtx, previous.ContainerID, e.Options.DrainTimeout); err != nil {
+			e.Logger.Warn("stop previous container failed", "deployment", previous.ID, "err", err)
+		}
+		if err := e.Runtime.Remove(drainCtx, previous.ContainerID); err != nil {
+			e.Logger.Warn("remove previous container failed", "deployment", previous.ID, "err", err)
+		}
+		cancel()
+	}
+	if previous != nil {
+		if err := e.DB.SetDeploymentStatus(ctx, previous.ID, db.DeploySuperseded, previous.Error); err != nil {
+			e.Logger.Warn("mark previous deployment superseded failed", "deployment", previous.ID, "err", err)
+		}
+	}
+	if err := e.DB.SetRouteDeployment(ctx, project.ID, dep.ID); err != nil {
+		e.Logger.Warn("record route deployment failed", "project", project.ID, "err", err)
+	}
+	if err := e.DB.RecordImage(ctx, project.ID, dep.ImageRef, dep.ImageID); err != nil {
+		e.Logger.Warn("record image failed", "project", project.ID, "err", err)
+	}
+	if err := e.transition(ctx, dep, db.DeployActive); err != nil {
+		return e.fail(ctx, dep, "activate", err)
+	}
+
+	if e.Pruner != nil {
+		go e.prune(project.ID)
+	}
+	return dep, nil
+}
+
+func (e *Engine) prepareDeployment(ctx context.Context, projectID string, req Request) (*db.Deployment, error) {
+	if req.DeploymentID != "" {
+		dep, err := e.DB.GetDeployment(ctx, req.DeploymentID)
+		if err != nil {
+			return nil, fmt.Errorf("deploy: load deployment: %w", err)
+		}
+		if dep.ProjectID != projectID {
+			return nil, errors.New("deploy: deployment does not belong to project")
+		}
+		if req.ImageRef != "" && dep.ImageRef == "" {
+			dep.ImageRef = req.ImageRef
+		}
+		if req.CommitSHA != "" && dep.CommitSHA == "" {
+			dep.CommitSHA = req.CommitSHA
+		}
+		if dep.ImageRef == "" {
+			return nil, errors.New("deploy: image reference is required")
+		}
+		return dep, nil
+	}
+	if req.ImageRef == "" {
+		return nil, errors.New("deploy: image reference is required")
+	}
+	dep := &db.Deployment{
+		ProjectID: projectID,
+		Status:    db.DeployQueued,
+		ImageRef:  req.ImageRef,
+		CommitSHA: req.CommitSHA,
+	}
+	if err := e.DB.CreateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	return dep, nil
+}
+
+func (e *Engine) ensureRoute(ctx context.Context, projectID, requestedHost string) (string, error) {
+	route, err := e.DB.GetRoute(ctx, projectID)
+	host := requestedHost
+	if err == nil {
+		if host == "" {
+			host = route.Host
+		}
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return "", err
+	}
+	if host == "" {
+		return "", errors.New("project has no route host")
+	}
+	caddyID := "drydock_route_" + projectID
+	if err == nil && route.Host == host && route.CaddyID == caddyID {
+		return host, nil
+	}
+	if err := e.DB.UpsertRoute(ctx, projectID, host, caddyID); err != nil {
+		return "", err
+	}
+	return host, nil
+}
+
+func (e *Engine) transition(ctx context.Context, dep *db.Deployment, status string) error {
+	dep.Status = status
+	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
+		return fmt.Errorf("record %s: %w", status, err)
+	}
+	return nil
+}
+
+// fail cleans up a candidate before any traffic switch and records FAILED.
+func (e *Engine) fail(_ context.Context, dep *db.Deployment, stage string, cause error) (*db.Deployment, error) {
+	ctx, cancel := cleanupContext()
+	defer cancel()
+	if dep.ContainerID != "" {
+		if err := e.Runtime.Remove(ctx, dep.ContainerID); err != nil {
+			e.Logger.Warn("remove failed candidate", "container", dep.ContainerID, "err", err)
+		}
+	}
+	reason := stage + ": " + cause.Error()
+	dep.Status = db.DeployFailed
+	dep.Error = reason
+	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
+		e.Logger.Error("record failed deployment", "deployment", dep.ID, "err", err)
+	}
+	return dep, fmt.Errorf("%w: %s", ErrDeployFailed, reason)
+}
+
+func (e *Engine) rollback(dep *db.Deployment, previous *db.Deployment, host, reason string) (*db.Deployment, error) {
+	ctx, cancel := cleanupContext()
+	defer cancel()
+
+	routeErr := error(nil)
+	if previous != nil {
+		upstream := docker.DialAddress(previous.HostPort)
+		if err := e.Proxy.SwapUpstream(ctx, dep.ProjectID, upstream); err != nil {
+			routeErr = err
+			if err := e.Proxy.EnsureRoute(ctx, dep.ProjectID, host, upstream); err != nil {
+				routeErr = fmt.Errorf("%v; fallback ensure failed: %w", routeErr, err)
+			}
+		}
+		_ = e.DB.SetRouteDeployment(ctx, dep.ProjectID, previous.ID)
+	} else {
+		if err := e.Proxy.DeleteRoute(ctx, dep.ProjectID); err != nil {
+			routeErr = err
+		}
+		_ = e.DB.SetRouteDeployment(ctx, dep.ProjectID, "")
+	}
+	if dep.ContainerID != "" {
+		if err := e.Runtime.Remove(ctx, dep.ContainerID); err != nil {
+			e.Logger.Warn("remove rolled back candidate", "container", dep.ContainerID, "err", err)
+		}
+	}
+	if routeErr != nil {
+		reason += "; proxy restore failed: " + routeErr.Error()
+	}
+	dep.Status = db.DeployRolledBack
+	dep.Error = reason
+	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
+		e.Logger.Error("record rolled back deployment", "deployment", dep.ID, "err", err)
+	}
+	return dep, fmt.Errorf("%w: %s", ErrRolledBack, reason)
+}
+
+func (e *Engine) monitorStability(ctx context.Context, containerID string, baselineRestarts int) error {
+	deadline := time.Now().Add(e.Options.StabilityWindow)
+	for {
+		info, err := e.Runtime.Inspect(ctx, containerID)
+		if err != nil {
+			return fmt.Errorf("inspect candidate: %w", err)
+		}
+		switch {
+		case info.OOMKilled:
+			return errors.New("candidate was OOM killed")
+		case info.Restarting || info.RestartCount > baselineRestarts:
+			return fmt.Errorf("candidate restart loop (restarts %d)", info.RestartCount)
+		case !info.Running:
+			return fmt.Errorf("candidate exited with code %d", info.ExitCode)
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		wait := e.Options.StabilityInterval
+		if remaining := time.Until(deadline); remaining < wait {
+			wait = remaining
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+func (e *Engine) waitHealthy(ctx context.Context, prober Prober, port int) error {
+	if e.Options.HealthGrace > 0 {
+		t := time.NewTimer(e.Options.HealthGrace)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+	deadline := time.Now().Add(e.Options.HealthTimeout)
+	var last error
+	for {
+		if err := prober.Probe(ctx, port); err == nil {
+			return nil
+		} else {
+			last = err
+		}
+		if !time.Now().Before(deadline) {
+			if last == nil {
+				last = errors.New("health check timed out")
+			}
+			return fmt.Errorf("health check timed out after %s: %w", e.Options.HealthTimeout, last)
+		}
+		wait := e.Options.HealthInterval
+		if remaining := time.Until(deadline); remaining < wait {
+			wait = remaining
+		}
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
+}
+
+func (e *Engine) prune(projectID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := e.Pruner.PruneProject(ctx, projectID, e.Options.RetainImages); err != nil {
+		e.Logger.Warn("image prune failed", "project", projectID, "err", err)
+	}
+}
+
+func (e *Engine) lockProject(projectID string) func() {
+	e.lockMu.Lock()
+	if e.locks == nil {
+		e.locks = make(map[string]*sync.Mutex)
+	}
+	mu, ok := e.locks[projectID]
+	if !ok {
+		mu = &sync.Mutex{}
+		e.locks[projectID] = mu
+	}
+	e.lockMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+func cleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 20*time.Second)
+}

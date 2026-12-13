@@ -4,8 +4,8 @@ Drydock is a self-hosted platform for deploying applications to a single
 server. It ships as one static Go binary plus a React dashboard embedded in
 that binary. No Postgres, Redis, Swarm or host language runtime required.
 
-**Status: Milestone 1 (foundation and security) is implemented.** The deploy
-engine, GitHub flow, dashboard and installer land in milestones 2 and 3.
+**Status: Milestone 2 (deploy and rollback engine) is implemented.** GitHub
+flow, dashboard and installer land in milestone 3.
 
 ## Design targets
 
@@ -46,6 +46,57 @@ Implemented and unit tested:
 - `drydock version` and `drydock doctor`
 - 40+ tests including a live Caddy integration test
 
+## Milestone 2
+
+Implemented and unit tested without requiring a live Docker daemon:
+
+- Docker Engine SDK client using `client.FromEnv` and API version negotiation
+- Per-project bridge networks `drydock_net_<project_id>` with
+  `managed-by=drydock` and `drydock.project=<id>` labels
+- Hardened containers:
+  - `CapDrop: ["ALL"]`
+  - `SecurityOpt: ["no-new-privileges"]`
+  - explicit memory, memory-swap and NanoCPU limits
+  - Docker-allocated ephemeral ports bound only to `127.0.0.1`
+  - runtime env only through `container.Config.Env`
+  - `managed-by`, project and deployment labels
+  - restart policy disabled so crashes are visible to the supervisor
+- Blue/green deployment engine:
+  - `QUEUED -> PULLING -> STARTING_CANDIDATE -> HEALTH_CHECKING ->
+    SWITCHING_PROXY -> DRAINING_OLD -> ACTIVE`
+  - HTTP 200 or TCP readiness probes with configurable grace and timeout
+  - route pinned to the known-good upstream before every swap
+  - Caddy upstream PATCH with optimistic concurrency
+  - post-switch stability window, default 30 seconds
+  - automatic rollback to the previous upstream on non-zero exit, restart
+    loop, OOM kill or inspect failure
+  - previous container kept running until the candidate is stable
+  - per-project deploy serialization
+- Lifecycle-aware GC:
+  - pins the active image plus the newest `retain_count` deployments
+  - removes only tracked, unpinned project images
+  - prunes unused Builder cache below 15 percent free disk via `statfs`
+- Declarative state:
+  - deterministic TOML snapshot of projects, builds, routes and env key names
+  - atomic `0600` writes and a DB mutation hook that keeps the mirror current
+  - `drydock export` and `drydock restore`
+  - optional AES-256-GCM encrypted secret bundle with env values and
+    instance secrets
+- `drydock doctor` still checks host wiring; no shell is used anywhere
+
+### Export and restore
+
+```sh
+drydock export --out /var/lib/drydock/drydock.toml
+drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
+drydock restore --in backup.toml --bundle backup.secrets.enc
+```
+
+The TOML file never contains secret values. The bundle is encrypted with the
+instance master key, so restoring to a new server requires copying
+`/etc/drydock/master.key` in addition to the bundle. Both files are written
+with `0600`.
+
 ## Layout
 
 ```
@@ -57,9 +108,12 @@ internal/caddy       Caddy Admin API over Unix socket
 internal/config      paths and environment defaults
 internal/crypto      master key and AES-256-GCM
 internal/db          SQLite pools, migrations, stores
-internal/docker      Docker Engine API wrapper (M2)
+internal/deploy      blue/green state machine, health probes, Caddy adapter
+internal/docker      Docker Engine API wrapper, container hardening
+internal/gc          lifecycle-aware image and BuildKit cache collector
 internal/redact      streaming secret redaction
 internal/secrets     encrypted env vars, instance secrets, redaction index
+internal/state       TOML mirror, export/restore, encrypted secret bundles
 web                  React + TypeScript + Vite + Tailwind dashboard (M3)
 scripts              installer and release helpers (M3)
 ```
@@ -138,15 +192,18 @@ DRYDOCK_TEST_CADDY_SOCKET=/run/caddy/admin.sock \
   update instead of falling back to an unsafe blind write.
 - The master key is checked for regular-file type and `0600` permissions.
 - Database reads use `mode=ro` and `query_only`.
+- Candidate containers drop all capabilities, disable privilege escalation,
+  receive explicit cgroup limits and are published only on loopback.
+- The previous container is never stopped until the new one has passed health
+  checks and the post-switch stability window.
+- The topology mirror excludes secret values. The optional bundle is encrypted
+  with AES-256-GCM and written atomically with `0600`.
 
 ## Roadmap
 
-1. **Milestone 2:** Docker Engine client, per-project networks, hardened
-   containers, readiness-gated blue/green swap, 30 s auto-rollback, image GC,
-   `drydock.toml` export/restore.
-2. **Milestone 3:** setup token onboarding, GitHub App manifest conversion,
+1. **Milestone 3:** setup token onboarding, GitHub App manifest conversion,
    HMAC webhook listener, Railpack and CI workflow generation, SSE logs,
-   embedded React dashboard, `Makefile`, `scripts/install.sh`.
+   embedded React dashboard, `scripts/install.sh`.
 
 ## License
 

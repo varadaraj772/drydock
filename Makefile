@@ -18,15 +18,10 @@ GOFLAGS := -trimpath -buildvcs=false
 
 all: build
 
-build: $(BIN)/drydock $(BIN)/drydockd
-
-$(BIN)/drydock:
+build:
 	@mkdir -p $(BIN)
-	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $@ ./cmd/drydock
-
-$(BIN)/drydockd:
-	@mkdir -p $(BIN)
-	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $@ ./cmd/drydockd
+	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BIN)/drydock ./cmd/drydock
+	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BIN)/drydockd ./cmd/drydockd
 
 test:
 	go test ./...

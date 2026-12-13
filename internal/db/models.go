@@ -22,6 +22,7 @@ const (
 	DeployRolledBack     = "ROLLED_BACK"
 	DeployFailed         = "FAILED"
 	DeployCancelled      = "CANCELLED"
+	DeploySuperseded     = "SUPERSEDED"
 )
 
 // Project is a deployable application.
@@ -64,6 +65,12 @@ type EnvVar struct {
 	IsBuildTime bool
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// EnvKey is non-secret metadata for an environment variable.
+type EnvKey struct {
+	Key         string
+	IsBuildTime bool
 }
 
 // SecretMaterial is an encrypted instance secret such as a GitHub App key.

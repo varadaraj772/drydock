@@ -1,0 +1,416 @@
+package docker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/docker/docker/api/types/build"
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/image"
+	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/strslice"
+	"github.com/docker/docker/client"
+	"github.com/docker/docker/errdefs"
+	"github.com/docker/go-connections/nat"
+)
+
+const (
+	// LabelManagedBy marks every object Drydock owns.
+	LabelManagedBy = "managed-by"
+	// LabelProject binds an object to a project.
+	LabelProject = "drydock.project"
+	// LabelDeployment binds a container to a deployment.
+	LabelDeployment = "drydock.deployment"
+	// ManagedByValue is the value of LabelManagedBy.
+	ManagedByValue = "drydock"
+
+	networkPrefix = "drydock_net_"
+)
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// Client is a thin wrapper over the Docker Engine SDK. It never executes a
+// shell command.
+type Client struct {
+	cli *client.Client
+}
+
+// New connects using the standard Docker environment and negotiates the API
+// version. With no DOCKER_HOST, the SDK uses /var/run/docker.sock on Linux.
+func New() (*Client, error) {
+	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
+	if err != nil {
+		return nil, fmt.Errorf("docker: create client: %w", err)
+	}
+	return &Client{cli: cli}, nil
+}
+
+// NewWithClient wraps an existing SDK client, primarily for embedding.
+func NewWithClient(cli *client.Client) *Client {
+	return &Client{cli: cli}
+}
+
+// Close releases idle connections.
+func (c *Client) Close() error {
+	if c == nil || c.cli == nil {
+		return nil
+	}
+	return c.cli.Close()
+}
+
+// Ping verifies the daemon is reachable.
+func (c *Client) Ping(ctx context.Context) error {
+	if _, err := c.cli.Ping(ctx); err != nil {
+		return fmt.Errorf("docker: ping: %w", err)
+	}
+	return nil
+}
+
+// NetworkName returns the deterministic per-project bridge network name.
+func NetworkName(projectID string) (string, error) {
+	if !safeName.MatchString(projectID) {
+		return "", fmt.Errorf("docker: invalid project id %q", projectID)
+	}
+	return networkPrefix + projectID, nil
+}
+
+// ContainerName returns a deterministic, Docker-safe container name.
+func ContainerName(projectID, deploymentID string) (string, error) {
+	if !safeName.MatchString(projectID) {
+		return "", fmt.Errorf("docker: invalid project id %q", projectID)
+	}
+	if !safeName.MatchString(deploymentID) {
+		return "", fmt.Errorf("docker: invalid deployment id %q", deploymentID)
+	}
+	return "drydock-" + projectID + "-" + deploymentID, nil
+}
+
+// EnsureNetwork creates the isolated bridge network for a project when absent.
+func (c *Client) EnsureNetwork(ctx context.Context, projectID string) (string, error) {
+	name, err := NetworkName(projectID)
+	if err != nil {
+		return "", err
+	}
+	labels := map[string]string{LabelManagedBy: ManagedByValue, LabelProject: projectID}
+	inspect, err := c.cli.NetworkInspect(ctx, name, network.InspectOptions{})
+	if err == nil {
+		if inspect.Labels[LabelManagedBy] != ManagedByValue || inspect.Labels[LabelProject] != projectID {
+			return "", fmt.Errorf("docker: network %s exists but is not managed by Drydock", name)
+		}
+		if inspect.Driver != "bridge" {
+			return "", fmt.Errorf("docker: network %s uses driver %q, want bridge", name, inspect.Driver)
+		}
+		return name, nil
+	}
+	if !errdefs.IsNotFound(err) {
+		return "", fmt.Errorf("docker: inspect network %s: %w", name, err)
+	}
+
+	_, err = c.cli.NetworkCreate(ctx, name, network.CreateOptions{
+		Driver: "bridge",
+		Labels: labels,
+		Options: map[string]string{
+			"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1",
+		},
+	})
+	if err == nil {
+		return name, nil
+	}
+	// A concurrent creator may have won the race.
+	if inspect, inspectErr := c.cli.NetworkInspect(ctx, name, network.InspectOptions{}); inspectErr == nil {
+		if inspect.Labels[LabelManagedBy] == ManagedByValue && inspect.Labels[LabelProject] == projectID {
+			return name, nil
+		}
+	}
+	return "", fmt.Errorf("docker: create network %s: %w", name, err)
+}
+
+// EnsureImage inspects an image, pulling it when absent, and returns its ID.
+func (c *Client) EnsureImage(ctx context.Context, ref, registryAuth string) (string, error) {
+	if strings.TrimSpace(ref) == "" {
+		return "", errors.New("docker: image reference is required")
+	}
+	inspect, err := c.cli.ImageInspect(ctx, ref)
+	if err == nil {
+		return inspect.ID, nil
+	}
+	if !errdefs.IsNotFound(err) {
+		return "", fmt.Errorf("docker: inspect image %s: %w", ref, err)
+	}
+
+	stream, err := c.cli.ImagePull(ctx, ref, image.PullOptions{RegistryAuth: registryAuth})
+	if err != nil {
+		return "", fmt.Errorf("docker: pull image %s: %w", ref, err)
+	}
+	if err := drainPull(stream); err != nil {
+		return "", fmt.Errorf("docker: pull image %s: %w", ref, err)
+	}
+	inspect, err = c.cli.ImageInspect(ctx, ref)
+	if err != nil {
+		return "", fmt.Errorf("docker: inspect pulled image %s: %w", ref, err)
+	}
+	return inspect.ID, nil
+}
+
+func drainPull(r io.ReadCloser) error {
+	defer r.Close()
+	dec := json.NewDecoder(r)
+	for {
+		var msg struct {
+			Error       string `json:"error"`
+			ErrorDetail *struct {
+				Message string `json:"message"`
+			} `json:"errorDetail"`
+		}
+		if err := dec.Decode(&msg); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if msg.ErrorDetail != nil && msg.ErrorDetail.Message != "" {
+			return errors.New(msg.ErrorDetail.Message)
+		}
+		if msg.Error != "" {
+			return errors.New(msg.Error)
+		}
+	}
+}
+
+// CreateAndStart creates a hardened container, starts it and resolves the
+// loopback host port Docker allocated.
+func (c *Client) CreateAndStart(ctx context.Context, spec ContainerSpec) (ContainerInfo, error) {
+	if spec.Name == "" {
+		name, err := ContainerName(spec.ProjectID, spec.DeploymentID)
+		if err != nil {
+			return ContainerInfo{}, err
+		}
+		spec.Name = name
+	}
+	if err := spec.validate(); err != nil {
+		return ContainerInfo{}, err
+	}
+	cfg, host := containerConfigs(spec)
+	resp, err := c.cli.ContainerCreate(ctx, cfg, host, nil, nil, spec.Name)
+	if err != nil {
+		return ContainerInfo{}, fmt.Errorf("docker: create container %s: %w", spec.Name, err)
+	}
+	startErr := c.cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
+	if startErr != nil {
+		c.removeBestEffort(resp.ID)
+		return ContainerInfo{}, fmt.Errorf("docker: start container %s: %w", spec.Name, startErr)
+	}
+
+	info, err := c.waitForPort(ctx, resp.ID, spec.port())
+	if err != nil {
+		c.removeBestEffort(resp.ID)
+		return ContainerInfo{}, err
+	}
+	return info, nil
+}
+
+func (c *Client) waitForPort(ctx context.Context, id string, port nat.Port) (ContainerInfo, error) {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		info, err := c.inspect(ctx, id, port)
+		if err != nil {
+			return ContainerInfo{}, err
+		}
+		if info.HostPort > 0 {
+			return info, nil
+		}
+		if time.Now().After(deadline) {
+			return ContainerInfo{}, fmt.Errorf("docker: container %s has no loopback port for %s", id, port)
+		}
+		select {
+		case <-ctx.Done():
+			return ContainerInfo{}, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// Inspect returns a container's health-relevant state.
+func (c *Client) Inspect(ctx context.Context, id string) (ContainerInfo, error) {
+	return c.inspect(ctx, id, "")
+}
+
+func (c *Client) inspect(ctx context.Context, id string, port nat.Port) (ContainerInfo, error) {
+	resp, err := c.cli.ContainerInspect(ctx, id)
+	if err != nil {
+		return ContainerInfo{}, fmt.Errorf("docker: inspect container %s: %w", id, err)
+	}
+	info := ContainerInfo{ID: resp.ID, Name: resp.Name, Status: "", RestartCount: resp.RestartCount}
+	if resp.State != nil {
+		info.Running = resp.State.Running
+		info.Restarting = resp.State.Restarting
+		info.OOMKilled = resp.State.OOMKilled
+		info.ExitCode = resp.State.ExitCode
+		info.Status = string(resp.State.Status)
+	}
+	if port != "" && resp.NetworkSettings != nil {
+		if bindings := resp.NetworkSettings.Ports[port]; len(bindings) > 0 {
+			info.HostPort, _ = strconv.Atoi(bindings[0].HostPort)
+		}
+	}
+	return info, nil
+}
+
+// Stop stops a container gracefully. A missing container is not an error.
+func (c *Client) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	secs := int(timeout.Round(time.Second) / time.Second)
+	if secs < 0 {
+		secs = 0
+	}
+	err := c.cli.ContainerStop(ctx, id, container.StopOptions{Timeout: &secs})
+	if err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("docker: stop container %s: %w", id, err)
+	}
+	return nil
+}
+
+// Remove force-removes a container and its anonymous volumes.
+func (c *Client) Remove(ctx context.Context, id string) error {
+	err := c.cli.ContainerRemove(ctx, id, container.RemoveOptions{Force: true, RemoveVolumes: true})
+	if err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("docker: remove container %s: %w", id, err)
+	}
+	return nil
+}
+
+func (c *Client) removeBestEffort(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = c.Remove(ctx, id)
+}
+
+// RemoveImage deletes an image. A missing image is not an error.
+func (c *Client) RemoveImage(ctx context.Context, ref string) error {
+	if strings.TrimSpace(ref) == "" {
+		return errors.New("docker: image reference is required")
+	}
+	if _, err := c.cli.ImageRemove(ctx, ref, image.RemoveOptions{Force: false, PruneChildren: true}); err != nil {
+		if errdefs.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("docker: remove image %s: %w", ref, err)
+	}
+	return nil
+}
+
+// BuildCachePrune removes unused Builder cache and returns reclaimed bytes.
+func (c *Client) BuildCachePrune(ctx context.Context) (int64, error) {
+	report, err := c.cli.BuildCachePrune(ctx, build.CachePruneOptions{All: false})
+	if err != nil {
+		return 0, fmt.Errorf("docker: prune build cache: %w", err)
+	}
+	if report == nil {
+		return 0, nil
+	}
+	return int64(report.SpaceReclaimed), nil
+}
+
+// ContainerSpec describes one app container. All values are explicit; nothing
+// is inherited from a shell.
+type ContainerSpec struct {
+	ProjectID     string
+	DeploymentID  string
+	Name          string
+	Image         string
+	Env           []string
+	Labels        map[string]string
+	NetworkName   string
+	ContainerPort int
+	MemoryBytes   int64
+	NanoCPUs      int64
+}
+
+func (s ContainerSpec) port() nat.Port {
+	port := s.ContainerPort
+	if port <= 0 {
+		port = 3000
+	}
+	return nat.Port(fmt.Sprintf("%d/tcp", port))
+}
+
+func (s ContainerSpec) validate() error {
+	if s.ProjectID == "" || s.DeploymentID == "" {
+		return errors.New("docker: project and deployment ids are required")
+	}
+	if strings.TrimSpace(s.Image) == "" {
+		return errors.New("docker: image is required")
+	}
+	if s.NetworkName == "" {
+		return errors.New("docker: network name is required")
+	}
+	if s.MemoryBytes <= 0 || s.NanoCPUs <= 0 {
+		return errors.New("docker: memory and CPU limits are required")
+	}
+	if !safeName.MatchString(s.Name) {
+		return fmt.Errorf("docker: invalid container name %q", s.Name)
+	}
+	return nil
+}
+
+// ContainerInfo is the subset of inspect data the deploy engine needs.
+type ContainerInfo struct {
+	ID           string
+	Name         string
+	Status       string
+	Running      bool
+	Restarting   bool
+	OOMKilled    bool
+	ExitCode     int
+	RestartCount int
+	HostPort     int
+}
+
+// containerConfigs builds the portable and host-specific configs. Kept pure
+// so the security invariants are unit tested without a Docker daemon.
+func containerConfigs(spec ContainerSpec) (*container.Config, *container.HostConfig) {
+	port := spec.port()
+
+	labels := make(map[string]string, len(spec.Labels)+3)
+	for k, v := range spec.Labels {
+		labels[k] = v
+	}
+	labels[LabelManagedBy] = ManagedByValue
+	labels[LabelProject] = spec.ProjectID
+	labels[LabelDeployment] = spec.DeploymentID
+
+	cfg := &container.Config{
+		Image:        spec.Image,
+		Env:          append([]string(nil), spec.Env...),
+		Labels:       labels,
+		ExposedPorts: nat.PortSet{port: struct{}{}},
+	}
+	host := &container.HostConfig{
+		NetworkMode: container.NetworkMode(spec.NetworkName),
+		PortBindings: nat.PortMap{
+			port: []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: ""}},
+		},
+		CapDrop:     strslice.StrSlice{"ALL"},
+		SecurityOpt: []string{"no-new-privileges"},
+		Resources: container.Resources{
+			Memory:     spec.MemoryBytes,
+			MemorySwap: spec.MemoryBytes,
+			NanoCPUs:   spec.NanoCPUs,
+		},
+		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
+		AutoRemove:    false,
+	}
+	return cfg, host
+}
+
+// DialAddress returns the loopback address Caddy should use for a candidate.
+func DialAddress(port int) string {
+	return net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+}

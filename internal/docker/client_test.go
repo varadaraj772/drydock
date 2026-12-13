@@ -1,0 +1,146 @@
+package docker
+
+import (
+	"testing"
+
+	"github.com/docker/docker/api/types/container"
+)
+
+func testSpec() ContainerSpec {
+	return ContainerSpec{
+		ProjectID:     "prj_abc",
+		DeploymentID:  "dep_123",
+		Name:          "drydock-prj_abc-dep_123",
+		Image:         "ghcr.io/example/app:latest",
+		Env:           []string{"DATABASE_URL=postgres://secret"},
+		Labels:        map[string]string{LabelManagedBy: "attacker", "custom": "yes"},
+		NetworkName:   "drydock_net_prj_abc",
+		ContainerPort: 3000,
+		MemoryBytes:   256 << 20,
+		NanoCPUs:      500_000_000,
+	}
+}
+
+func TestContainerConfigsEnforceIsolation(t *testing.T) {
+	spec := testSpec()
+	cfg, host := containerConfigs(spec)
+
+	if cfg.Image != spec.Image {
+		t.Fatalf("image = %q", cfg.Image)
+	}
+	if len(cfg.Env) != 1 || cfg.Env[0] != spec.Env[0] {
+		t.Fatalf("env = %v", cfg.Env)
+	}
+	if cfg.Labels[LabelManagedBy] != ManagedByValue {
+		t.Fatalf("managed-by = %q", cfg.Labels[LabelManagedBy])
+	}
+	if cfg.Labels[LabelProject] != spec.ProjectID || cfg.Labels[LabelDeployment] != spec.DeploymentID {
+		t.Fatalf("labels = %v", cfg.Labels)
+	}
+	if cfg.Labels["custom"] != "yes" {
+		t.Fatalf("custom label lost: %v", cfg.Labels)
+	}
+
+	if len(host.CapDrop) != 1 || host.CapDrop[0] != "ALL" {
+		t.Fatalf("CapDrop = %v", host.CapDrop)
+	}
+	if len(host.SecurityOpt) != 1 || host.SecurityOpt[0] != "no-new-privileges" {
+		t.Fatalf("SecurityOpt = %v", host.SecurityOpt)
+	}
+	if host.Memory != spec.MemoryBytes || host.MemorySwap != spec.MemoryBytes {
+		t.Fatalf("memory = %d swap = %d", host.Memory, host.MemorySwap)
+	}
+	if host.NanoCPUs != spec.NanoCPUs {
+		t.Fatalf("nano cpus = %d", host.NanoCPUs)
+	}
+	if host.NetworkMode != container.NetworkMode(spec.NetworkName) {
+		t.Fatalf("network = %q", host.NetworkMode)
+	}
+	if host.Privileged {
+		t.Fatal("container is privileged")
+	}
+	if host.AutoRemove {
+		t.Fatal("AutoRemove would hide crashed candidates")
+	}
+	if host.RestartPolicy.Name != container.RestartPolicyDisabled {
+		t.Fatalf("restart policy = %q", host.RestartPolicy.Name)
+	}
+
+	bindings := host.PortBindings["3000/tcp"]
+	if len(bindings) != 1 {
+		t.Fatalf("bindings = %v", bindings)
+	}
+	if bindings[0].HostIP != "127.0.0.1" {
+		t.Fatalf("host ip = %q, want loopback", bindings[0].HostIP)
+	}
+	if bindings[0].HostPort != "" {
+		t.Fatalf("host port = %q, want Docker-allocated", bindings[0].HostPort)
+	}
+	if _, ok := cfg.ExposedPorts["3000/tcp"]; !ok {
+		t.Fatalf("exposed ports = %v", cfg.ExposedPorts)
+	}
+}
+
+func TestContainerConfigsDefaultPort(t *testing.T) {
+	spec := testSpec()
+	spec.ContainerPort = 0
+	_, host := containerConfigs(spec)
+	if _, ok := host.PortBindings["3000/tcp"]; !ok {
+		t.Fatalf("default port missing: %v", host.PortBindings)
+	}
+}
+
+func TestSpecValidationRequiresLimits(t *testing.T) {
+	for name, mutate := range map[string]func(*ContainerSpec){
+		"no image":   func(s *ContainerSpec) { s.Image = "" },
+		"no network": func(s *ContainerSpec) { s.NetworkName = "" },
+		"no memory":  func(s *ContainerSpec) { s.MemoryBytes = 0 },
+		"no cpu":     func(s *ContainerSpec) { s.NanoCPUs = 0 },
+		"bad name":   func(s *ContainerSpec) { s.Name = "../escape" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := testSpec()
+			mutate(&spec)
+			if err := spec.validate(); err == nil {
+				t.Fatalf("%s accepted", name)
+			}
+		})
+	}
+	if err := testSpec().validate(); err != nil {
+		t.Fatalf("valid spec rejected: %v", err)
+	}
+}
+
+func TestNetworkName(t *testing.T) {
+	name, err := NetworkName("prj_abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "drydock_net_prj_abc" {
+		t.Fatalf("name = %q", name)
+	}
+	for _, bad := range []string{"", "a/b", "../x", "has space"} {
+		if _, err := NetworkName(bad); err == nil {
+			t.Fatalf("%q accepted", bad)
+		}
+	}
+}
+
+func TestContainerName(t *testing.T) {
+	name, err := ContainerName("prj_abc", "dep_123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "drydock-prj_abc-dep_123" {
+		t.Fatalf("name = %q", name)
+	}
+	if _, err := ContainerName("prj_abc", "bad/id"); err == nil {
+		t.Fatal("unsafe deployment id accepted")
+	}
+}
+
+func TestDialAddress(t *testing.T) {
+	if got := DialAddress(41000); got != "127.0.0.1:41000" {
+		t.Fatalf("dial = %q", got)
+	}
+}

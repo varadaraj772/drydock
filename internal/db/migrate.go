@@ -151,6 +151,19 @@ var migrations = [][]string{
 			updated_at          TEXT NOT NULL
 		)`,
 	},
+	// 2: env key metadata survives JSON/TOML restore even before secret values
+	{
+		`CREATE TABLE env_key_metadata (
+			project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			key             TEXT NOT NULL,
+			is_build_time   INTEGER NOT NULL DEFAULT 0,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL,
+			PRIMARY KEY(project_id, key)
+		)`,
+		`INSERT INTO env_key_metadata (project_id, key, is_build_time, created_at, updated_at)
+		 SELECT project_id, key, is_build_time, created_at, updated_at FROM env_vars`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -50,7 +51,13 @@ type DB struct {
 	tuning  Tuning
 	busy    time.Duration
 	readMax int
+
+	mutMu sync.RWMutex
+	hooks []MutationHook
 }
+
+// MutationHook runs after a topology mutation has committed.
+type MutationHook func(context.Context)
 
 // Tuning records the process-wide SQLite switches that were applied.
 type Tuning struct {
@@ -158,6 +165,33 @@ func (d *DB) Tuning() Tuning { return d.tuning }
 
 // BusyTimeout reports the configured lock wait.
 func (d *DB) BusyTimeout() time.Duration { return d.busy }
+
+// OnMutate registers a hook for topology mutations. Hooks run synchronously
+// after commit, outside any writer transaction. They must not mutate the DB.
+func (d *DB) OnMutate(h MutationHook) {
+	if h == nil {
+		return
+	}
+	d.mutMu.Lock()
+	d.hooks = append(d.hooks, h)
+	d.mutMu.Unlock()
+}
+
+func (d *DB) notify(ctx context.Context) {
+	d.mutMu.RLock()
+	hooks := append([]MutationHook(nil), d.hooks...)
+	d.mutMu.RUnlock()
+	if len(hooks) == 0 {
+		return
+	}
+	// The mutation already committed. Do not let a canceled request context
+	// skip the declarative mirror update.
+	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	for _, h := range hooks {
+		h(hctx)
+	}
+}
 
 // Ping verifies both pools are usable.
 func (d *DB) Ping(ctx context.Context) error {

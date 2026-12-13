@@ -50,6 +50,7 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 	if err := tx.Commit(); err != nil {
 		return nil, fmt.Errorf("db: commit create project: %w", err)
 	}
+	d.notify(ctx)
 	return p, nil
 }
 
@@ -92,7 +93,11 @@ func (d *DB) SetProjectRepo(ctx context.Context, id, repoURL, branch string) err
 	if err != nil {
 		return fmt.Errorf("db: update project repo: %w", err)
 	}
-	return requireAffected(res, "project", id)
+	if err := requireAffected(res, "project", id); err != nil {
+		return err
+	}
+	d.notify(ctx)
+	return nil
 }
 
 // DeleteProject removes a project and cascades to owned rows.
@@ -101,7 +106,11 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("db: delete project: %w", err)
 	}
-	return requireAffected(res, "project", id)
+	if err := requireAffected(res, "project", id); err != nil {
+		return err
+	}
+	d.notify(ctx)
+	return nil
 }
 
 // GetBuildConfig returns build settings for a project.
@@ -160,6 +169,7 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 	if err != nil {
 		return fmt.Errorf("db: save build config: %w", err)
 	}
+	d.notify(ctx)
 	return nil
 }
 
@@ -174,17 +184,83 @@ func (d *DB) PutEnvVar(ctx context.Context, projectID, key string, sealed []byte
 		return errors.New("db: env var ciphertext is empty")
 	}
 	now := Now()
-	_, err := d.writer.ExecContext(ctx, `INSERT INTO env_vars
+	tx, err := d.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: begin put env var: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_vars
 		(id, project_id, key, value_enc, is_build_time, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id, key) DO UPDATE SET
 		 value_enc=excluded.value_enc, is_build_time=excluded.is_build_time,
 		 updated_at=excluded.updated_at`,
-		NewID("env"), projectID, key, sealed, boolInt(buildTime), now, now)
-	if err != nil {
+		NewID("env"), projectID, key, sealed, boolInt(buildTime), now, now); err != nil {
 		return fmt.Errorf("db: put env var: %w", err)
 	}
+	if err := upsertEnvKey(ctx, tx, projectID, key, buildTime, now); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("db: commit env var: %w", err)
+	}
+	d.notify(ctx)
 	return nil
+}
+
+func upsertEnvKey(ctx context.Context, tx *sql.Tx, projectID, key string, buildTime bool, now string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_key_metadata
+		(project_id, key, is_build_time, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(project_id, key) DO UPDATE SET
+		 is_build_time=excluded.is_build_time, updated_at=excluded.updated_at`,
+		projectID, key, boolInt(buildTime), now, now); err != nil {
+		return fmt.Errorf("db: put env key metadata: %w", err)
+	}
+	return nil
+}
+
+// RestoreEnvKey records non-secret env metadata without a value.
+func (d *DB) RestoreEnvKey(ctx context.Context, projectID, key string, buildTime bool) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return errors.New("db: env var key is required")
+	}
+	now := Now()
+	_, err := d.writer.ExecContext(ctx, `INSERT INTO env_key_metadata
+		(project_id, key, is_build_time, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT(project_id, key) DO UPDATE SET
+		 is_build_time=excluded.is_build_time, updated_at=excluded.updated_at`,
+		projectID, key, boolInt(buildTime), now, now)
+	if err != nil {
+		return fmt.Errorf("db: restore env key: %w", err)
+	}
+	d.notify(ctx)
+	return nil
+}
+
+// ListEnvKeys returns env metadata even when values have not been restored yet.
+func (d *DB) ListEnvKeys(ctx context.Context, projectID string) ([]EnvKey, error) {
+	rows, err := d.reader.QueryContext(ctx, `SELECT key, MAX(is_build_time) FROM (
+			SELECT key, is_build_time FROM env_vars WHERE project_id = ?
+			UNION ALL
+			SELECT key, is_build_time FROM env_key_metadata WHERE project_id = ?
+		) GROUP BY key ORDER BY key`, projectID, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("db: list env keys: %w", err)
+	}
+	defer rows.Close()
+	var out []EnvKey
+	for rows.Next() {
+		var key string
+		var buildTime int
+		if err := rows.Scan(&key, &buildTime); err != nil {
+			return nil, fmt.Errorf("db: scan env key: %w", err)
+		}
+		out = append(out, EnvKey{Key: key, IsBuildTime: buildTime != 0})
+	}
+	return out, rows.Err()
 }
 
 // ListEnvVars returns sealed env vars for a project.
@@ -211,13 +287,31 @@ func (d *DB) ListEnvVars(ctx context.Context, projectID string) ([]EnvVar, error
 	return out, rows.Err()
 }
 
-// DeleteEnvVar removes a variable by key.
+// DeleteEnvVar removes a variable by key, including metadata-only keys.
 func (d *DB) DeleteEnvVar(ctx context.Context, projectID, key string) error {
-	res, err := d.writer.ExecContext(ctx, `DELETE FROM env_vars WHERE project_id = ? AND key = ?`, projectID, key)
+	tx, err := d.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: begin delete env var: %w", err)
+	}
+	defer tx.Rollback()
+	res1, err := tx.ExecContext(ctx, `DELETE FROM env_vars WHERE project_id = ? AND key = ?`, projectID, key)
 	if err != nil {
 		return fmt.Errorf("db: delete env var: %w", err)
 	}
-	return requireAffected(res, "env var", key)
+	res2, err := tx.ExecContext(ctx, `DELETE FROM env_key_metadata WHERE project_id = ? AND key = ?`, projectID, key)
+	if err != nil {
+		return fmt.Errorf("db: delete env key metadata: %w", err)
+	}
+	n1, _ := res1.RowsAffected()
+	n2, _ := res2.RowsAffected()
+	if n1+n2 == 0 {
+		return fmt.Errorf("%w: env var %s", ErrNotFound, key)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("db: commit delete env var: %w", err)
+	}
+	d.notify(ctx)
+	return nil
 }
 
 func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
