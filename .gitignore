@@ -1,8 +1,8 @@
 # Binaries and release output
 bin/
 /dist/
-drydock
-drydockd
+/drydock
+/drydockd
 
 # Local state and secrets
 .drydock/
