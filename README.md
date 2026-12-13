@@ -103,6 +103,30 @@ QUEUED -> BUILDING/PULLING -> STARTING_CANDIDATE -> HEALTH_CHECKING
                                   +--> crash or restart loop -> ROLLED_BACK
 ```
 
+## Verification & Release Footprint (v0.1.0)
+
+Verified at commit `de915a3`.
+
+- **Tests:** `118` top-level passing tests (`160` total PASS records including
+  nested subtests) across `15/15` tested packages: `internal/db` 19,
+  `internal/api` 15, `internal/deploy` 11, `internal/redact` 10,
+  `internal/caddy` 8, `internal/secrets` 8, `internal/state` 8,
+  `internal/crypto` 7, `internal/docker` 6, `internal/gc` 6,
+  `internal/github` 6, `internal/builder` 4, `internal/pipeline` 4,
+  `internal/config` 3, `cmd/drydock` 3.
+- **Race and static analysis:** `go test -race ./...` passed with `0` data
+  races; `go vet ./...` is clean.
+- **Codebase footprint:** `10,585` lines of Go source across `54` files, paired
+  with `5,037` lines of Go tests across `31` files.
+- **Linux binaries:** SHA-256 verified via `checksums.txt`.
+
+| Binary | Size | Notes |
+| --- | ---: | --- |
+| `drydockd-linux-amd64` | 13,930,658 bytes (~13.3 MB) | includes 651 KB embedded web UI |
+| `drydockd-linux-arm64` | 13,172,898 bytes (~12.6 MB) | |
+| `drydock-linux-amd64` | 11,116,706 bytes (~10.6 MB) | |
+| `drydock-linux-arm64` | 10,551,458 bytes (~10.1 MB) | |
+
 ## CLI
 
 ```text
