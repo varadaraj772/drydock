@@ -1,53 +1,62 @@
-package db_test
+package db
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
-
-	"github.com/varadaraj772/drydock/internal/db"
 )
 
-func TestEnvKeyMetadataBackfillOnUpgrade(t *testing.T) {
+// TestMigrationsFromV1 builds a genuine version 1 database, applies the v2
+// backfill, then lets Open run the v3 auth migration.
+func TestMigrationsFromV1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "drydock.db")
-	ctx := context.Background()
-
-	first, err := db.Open(ctx, db.Options{Path: path})
+	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := first.CreateProject(ctx, "Upgrade", "upgrade", "", "main", "")
-	if err != nil {
+	run := func(stmts []string) {
+		for _, stmt := range stmts {
+			if _, err := raw.Exec(stmt); err != nil {
+				t.Fatalf("exec migration statement: %v", err)
+			}
+		}
+	}
+	run(migrations[0])
+	now := "2026-01-01T00:00:00Z"
+	if _, err := raw.Exec(`INSERT INTO projects (id,name,slug,repo_url,branch,repo_dir,owner_id,created_at,updated_at)
+		VALUES ('prj_legacy','Legacy','legacy','','main','',NULL,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := first.PutEnvVar(ctx, p.ID, "LEGACY_KEY", []byte{1, 2, 3}, true); err != nil {
+	if _, err := raw.Exec(`INSERT INTO env_vars (id,project_id,key,value_enc,is_build_time,created_at,updated_at)
+		VALUES ('env_legacy','prj_legacy','LEGACY_KEY',x'0102',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate a Milestone 1 database before migration 2 existed.
-	if _, err := first.Writer().ExecContext(ctx, `DROP TABLE env_key_metadata`); err != nil {
+	run(migrations[1])
+	if _, err := raw.Exec(`PRAGMA user_version = 2`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.Writer().ExecContext(ctx, `PRAGMA user_version = 1`); err != nil {
-		t.Fatal(err)
-	}
-	if err := first.Close(); err != nil {
+	if err := raw.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	second, err := db.Open(ctx, db.Options{Path: path})
+	database, err := Open(context.Background(), Options{Path: path})
 	if err != nil {
 		t.Fatalf("upgrade open: %v", err)
 	}
-	defer second.Close()
-	version, _ := second.SchemaVersion(ctx)
-	if version != 2 {
-		t.Fatalf("schema version = %d", version)
+	defer database.Close()
+	version, _ := database.SchemaVersion(context.Background())
+	if version != 3 {
+		t.Fatalf("schema version = %d, want 3", version)
 	}
-	keys, err := second.ListEnvKeys(ctx, p.ID)
+	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(keys) != 1 || keys[0].Key != "LEGACY_KEY" || !keys[0].IsBuildTime {
 		t.Fatalf("backfilled keys = %+v", keys)
+	}
+	if _, err := database.GetUserByEmail(context.Background(), "missing@example.com"); err == nil {
+		t.Fatal("user lookup should fail on empty database")
 	}
 }

@@ -1,0 +1,611 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/varadaraj772/drydock/internal/builder"
+	"github.com/varadaraj772/drydock/internal/caddy"
+	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/docker"
+	"github.com/varadaraj772/drydock/internal/pipeline"
+	"github.com/varadaraj772/drydock/internal/secrets"
+)
+
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects, err := s.db.ListProjectsForUser(r.Context(), currentUser(r).ID)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	out := make([]projectDTO, 0, len(projects))
+	for i := range projects {
+		out = append(out, s.projectView(r.Context(), &projects[i]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": out})
+}
+
+func (s *Server) projectView(ctx context.Context, p *db.Project) projectDTO {
+	build, _ := s.db.GetBuildConfig(ctx, p.ID)
+	route, _ := s.db.GetRoute(ctx, p.ID)
+	active, _ := s.db.ActiveDeployment(ctx, p.ID)
+	return projectDTOFrom(p, build, route, active)
+}
+
+type projectUpsertRequest struct {
+	Name           string `json:"name"`
+	Slug           string `json:"slug"`
+	RepoURL        string `json:"repo_url"`
+	RepoFullName   string `json:"repo_full_name"`
+	Branch         string `json:"branch"`
+	Host           string `json:"host"`
+	InstallationID *int64 `json:"installation_id"`
+	AutoDeploy     *bool  `json:"auto_deploy"`
+
+	BuildMode      string `json:"build_mode"`
+	DockerfilePath string `json:"dockerfile_path"`
+	InstallCmd     string `json:"install_cmd"`
+	BuildCmd       string `json:"build_cmd"`
+	StartCmd       string `json:"start_cmd"`
+	OutputDir      string `json:"output_dir"`
+	HealthPath     string `json:"health_path"`
+	ContainerPort  int    `json:"container_port"`
+	MemoryBytes    int64  `json:"memory_bytes"`
+	NanoCPUs       int64  `json:"nano_cpus"`
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	var req projectUpsertRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	req.Name = strings.TrimSpace(req.Name)
+	if req.Name == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "name is required"})
+		return
+	}
+	slug := slugify(req.Slug)
+	if slug == "" {
+		slug = slugify(req.Name)
+	}
+	if slug == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a valid slug is required"})
+		return
+	}
+	host := strings.TrimSpace(req.Host)
+	if host == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host is required"})
+		return
+	}
+	repoFull := strings.TrimSpace(req.RepoFullName)
+	repoURL := strings.TrimSpace(req.RepoURL)
+	if repoFull == "" && repoURL != "" {
+		repoFull = repoFullNameFromURL(repoURL)
+	}
+	if repoURL == "" && repoFull != "" {
+		repoURL = "https://github.com/" + repoFull + ".git"
+	}
+	branch := strings.TrimSpace(req.Branch)
+	if branch == "" {
+		branch = "main"
+	}
+	if req.BuildMode == "" {
+		req.BuildMode = db.BuildModeRemote
+	}
+	if req.BuildMode != db.BuildModeLocal && req.BuildMode != db.BuildModeRemote {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "build_mode must be local or remote"})
+		return
+	}
+	build, err := buildFromRequest(req, "")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	ctx := r.Context()
+	project, err := s.db.CreateProject(ctx, req.Name, slug, repoURL, branch, currentUser(r).ID)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "project name or slug already exists"})
+			return
+		}
+		s.serverError(w, err)
+		return
+	}
+	project.RepoFullName = repoFull
+	project.InstallationID = req.InstallationID
+	if req.AutoDeploy != nil {
+		project.AutoDeploy = *req.AutoDeploy
+	}
+	if err := s.db.UpdateProject(ctx, project); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	build.ProjectID = project.ID
+	if err := s.db.SaveBuildConfig(ctx, *build); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if err := s.db.UpsertRoute(ctx, project.ID, host, "drydock_route_"+project.ID); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	route, _ := s.db.GetRoute(ctx, project.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"project": projectDTOFrom(project, build, route, nil),
+	})
+}
+
+func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConfig, error) {
+	if req.DockerfilePath == "" {
+		req.DockerfilePath = "Dockerfile"
+	}
+	if req.HealthPath == "" {
+		req.HealthPath = "/"
+	}
+	if req.ContainerPort == 0 {
+		req.ContainerPort = 3000
+	}
+	if req.ContainerPort < 1 || req.ContainerPort > 65535 {
+		return nil, errors.New("container_port must be between 1 and 65535")
+	}
+	if req.MemoryBytes == 0 {
+		req.MemoryBytes = 512 << 20
+	}
+	if req.NanoCPUs == 0 {
+		req.NanoCPUs = 1_000_000_000
+	}
+	if req.MemoryBytes < 16<<20 {
+		return nil, errors.New("memory_bytes must be at least 16 MiB")
+	}
+	if req.NanoCPUs < 100_000_000 {
+		return nil, errors.New("nano_cpus must be at least 0.1 CPU")
+	}
+	path := req.HealthPath
+	if !strings.HasPrefix(path, "/") && path != "tcp" {
+		if !strings.HasPrefix(path, "tcp://") && !strings.HasPrefix(path, "http") {
+			path = "/" + path
+		}
+	}
+	return &db.BuildConfig{
+		ProjectID: projectID, BuildMode: req.BuildMode, DockerfilePath: req.DockerfilePath,
+		InstallCmd: req.InstallCmd, BuildCmd: req.BuildCmd, StartCmd: req.StartCmd,
+		OutputDir: req.OutputDir, HealthPath: path, ContainerPort: req.ContainerPort,
+		MemoryBytes: req.MemoryBytes, NanoCPUs: req.NanoCPUs,
+	}, nil
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	project, err := s.db.GetProject(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": s.projectView(r.Context(), project)})
+}
+
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	project, err := s.db.GetProject(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	var req projectUpsertRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		req.Name = project.Name
+	}
+	if strings.TrimSpace(req.Branch) == "" {
+		req.Branch = project.Branch
+	}
+	if req.BuildMode == "" {
+		req.BuildMode = db.BuildModeRemote
+	}
+	if req.BuildMode != db.BuildModeLocal && req.BuildMode != db.BuildModeRemote {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "build_mode must be local or remote"})
+		return
+	}
+	project.Name = strings.TrimSpace(req.Name)
+	project.RepoURL = strings.TrimSpace(req.RepoURL)
+	project.RepoFullName = strings.TrimSpace(req.RepoFullName)
+	if project.RepoFullName == "" && project.RepoURL != "" {
+		project.RepoFullName = repoFullNameFromURL(project.RepoURL)
+	}
+	project.Branch = strings.TrimSpace(req.Branch)
+	if req.InstallationID != nil {
+		project.InstallationID = req.InstallationID
+	}
+	if req.AutoDeploy != nil {
+		project.AutoDeploy = *req.AutoDeploy
+	}
+	if err := s.db.UpdateProject(r.Context(), project); err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "project name already exists"})
+			return
+		}
+		s.serverError(w, err)
+		return
+	}
+	build, err := buildFromRequest(req, project.ID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.db.SaveBuildConfig(r.Context(), *build); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if host := strings.TrimSpace(req.Host); host != "" {
+		if err := s.db.UpsertRoute(r.Context(), project.ID, host, "drydock_route_"+project.ID); err != nil {
+			s.serverError(w, err)
+			return
+		}
+		if active, err := s.db.ActiveDeployment(r.Context(), project.ID); err == nil && active.HostPort > 0 && s.caddy != nil {
+			if err := s.caddy.EnsureRoute(r.Context(), caddy.Route{
+				ProjectID: project.ID, Host: host, Upstream: docker.DialAddress(active.HostPort),
+			}); err != nil {
+				s.log.Warn("update live Caddy route failed", "project", project.ID, "err", err)
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": s.projectView(r.Context(), project)})
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	ctx := r.Context()
+	if active, err := s.db.ActiveDeployment(ctx, id); err == nil && active.ContainerID != "" && s.docker != nil {
+		_ = s.docker.Stop(ctx, active.ContainerID, 10*time.Second)
+		_ = s.docker.Remove(ctx, active.ContainerID)
+	}
+	if s.caddy != nil {
+		if err := s.caddy.DeleteRoute(ctx, id); err != nil {
+			s.log.Warn("delete Caddy route failed", "project", id, "err", err)
+		}
+	}
+	if err := s.db.DeleteProject(ctx, id); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleListEnv(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	keys, err := s.db.ListEnvKeys(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, map[string]any{"key": k.Key, "build_time": k.IsBuildTime})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"env": out})
+}
+
+type envRequest struct {
+	Value     string `json:"value"`
+	BuildTime bool   `json:"build_time"`
+}
+
+func (s *Server) handlePutEnv(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	key := r.PathValue("key")
+	if err := secrets.ValidateEnvKey(key); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var req envRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := s.secrets.SetEnv(r.Context(), id, key, req.Value, req.BuildTime); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"key": key, "build_time": req.BuildTime})
+}
+
+func (s *Server) handleDeleteEnv(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	if err := s.secrets.DeleteEnv(r.Context(), id, r.PathValue("key")); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type routeRequest struct {
+	Host string `json:"host"`
+}
+
+func (s *Server) handlePutRoute(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	var req routeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	host := strings.TrimSpace(req.Host)
+	if host == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "host is required"})
+		return
+	}
+	if err := s.db.UpsertRoute(r.Context(), id, host, "drydock_route_"+id); err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"route": map[string]string{"host": host}})
+}
+
+func (s *Server) handleWorkflow(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	project, err := s.db.GetProject(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	build, err := s.db.GetBuildConfig(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if project.RepoFullName == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "project has no GitHub repository"})
+		return
+	}
+	yaml, err := builder.GenerateWorkflow(builder.WorkflowRequest{
+		BaseURL: s.baseURL(r), FullName: project.RepoFullName, Branch: project.Branch,
+		ProjectSlug: project.Slug, InstallCmd: build.InstallCmd, BuildCmd: build.BuildCmd, StartCmd: build.StartCmd, OutputDir: build.OutputDir,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="drydock-deploy.yml"`)
+	_, _ = io.WriteString(w, yaml)
+}
+
+func repoFullNameFromURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host != "github.com" && host != "www.github.com" {
+		return ""
+	}
+	path := strings.Trim(strings.TrimSuffix(parsed.Path, ".git"), "/")
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return ""
+	}
+	return parts[0] + "/" + parts[1]
+}
+
+func (s *Server) handleListDeployments(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	deployments, err := s.db.ListDeployments(r.Context(), id, limit)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	out := make([]deploymentDTO, 0, len(deployments))
+	for i := range deployments {
+		out = append(out, deploymentDTOFrom(&deployments[i]))
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployments": out})
+}
+
+type triggerRequest struct {
+	CommitSHA string `json:"commit_sha"`
+	ImageRef  string `json:"image_ref"`
+}
+
+func (s *Server) handleTriggerDeployment(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	if s.pipeline == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "deployment engine is not configured"})
+		return
+	}
+	var req triggerRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	ctx := r.Context()
+	var dep *db.Deployment
+	var err error
+	if strings.TrimSpace(req.ImageRef) != "" {
+		dep, err = s.pipeline.DeployImage(ctx, id, strings.TrimSpace(req.ImageRef), strings.TrimSpace(req.CommitSHA))
+	} else {
+		dep, err = s.pipeline.BuildAndDeploy(ctx, id, strings.TrimSpace(req.CommitSHA))
+	}
+	if err != nil {
+		if errors.Is(err, pipeline.ErrRemoteBuild) {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "remote build project: generate the CI workflow, then let GitHub Actions notify Drydock",
+				"code":  "remote_build",
+			})
+			return
+		}
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"deployment": deploymentDTOFrom(dep)})
+}
+
+func (s *Server) handleGetDeployment(w http.ResponseWriter, r *http.Request) {
+	dep, ok := s.deploymentAccess(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deployment": deploymentDTOFrom(dep)})
+}
+
+func (s *Server) handleRollback(w http.ResponseWriter, r *http.Request) {
+	dep, ok := s.deploymentAccess(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if s.pipeline == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "deployment engine is not configured"})
+		return
+	}
+	created, err := s.pipeline.Rollback(r.Context(), dep)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"deployment": deploymentDTOFrom(created)})
+}
+
+func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
+	dep, ok := s.deploymentAccess(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	entries, err := s.db.ListLogs(r.Context(), dep.ID, after, limit)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"logs": entries})
+}
+
+func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
+	dep, ok := s.deploymentAccess(w, r, r.PathValue("id"))
+	if !ok {
+		return
+	}
+	if s.pipeline == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "log stream is not configured"})
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
+		return
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	if v := r.Header.Get("Last-Event-ID"); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > after {
+			after = n
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	live, unsubscribe := s.pipeline.Hub().Subscribe(dep.ID)
+	defer unsubscribe()
+	last := after
+	writeEntry := func(entry db.LogEntry) bool {
+		if entry.Seq <= last {
+			return true
+		}
+		data, _ := json.Marshal(map[string]any{
+			"seq": entry.Seq, "stream": entry.Stream, "line": entry.Line,
+			"created_at": entry.CreatedAt,
+		})
+		if _, err := fmt.Fprintf(w, "id: %d\ndata: %s\n\n", entry.Seq, data); err != nil {
+			return false
+		}
+		last = entry.Seq
+		return true
+	}
+
+	cursor := after
+	for {
+		entries, err := s.db.ListLogs(r.Context(), dep.ID, cursor, 2000)
+		if err != nil {
+			s.log.Warn("SSE replay failed", "deployment", dep.ID, "err", err)
+			break
+		}
+		for _, entry := range entries {
+			if !writeEntry(entry) {
+				return
+			}
+			cursor = entry.Seq
+		}
+		if len(entries) < 2000 {
+			break
+		}
+	}
+	flusher.Flush()
+
+	heartbeat := time.NewTicker(15 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case entry := <-live:
+			if !writeEntry(entry) {
+				return
+			}
+			flusher.Flush()
+		case <-heartbeat.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}

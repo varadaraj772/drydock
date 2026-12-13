@@ -1,0 +1,453 @@
+// Package pipeline orchestrates source fetch, local builds, image deploys,
+// rollback and live logs.
+package pipeline
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/varadaraj772/drydock/internal/builder"
+	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/deploy"
+	"github.com/varadaraj772/drydock/internal/logstream"
+	"github.com/varadaraj772/drydock/internal/redact"
+	"github.com/varadaraj772/drydock/internal/secrets"
+)
+
+// ErrRemoteBuild indicates a remote-mode project must be deployed by CI.
+var ErrRemoteBuild = errors.New("pipeline: project uses remote builds")
+
+// ImageBuilder is the builder surface used by the pipeline.
+type ImageBuilder interface {
+	Fetch(ctx context.Context, req builder.FetchRequest) error
+	Build(ctx context.Context, req builder.BuildRequest) (*builder.BuildResult, error)
+}
+
+// Deployer is the deploy engine surface used by the pipeline.
+type Deployer interface {
+	Deploy(ctx context.Context, req deploy.Request) (*db.Deployment, error)
+}
+
+// SecretProvider is the secrets surface used by the pipeline.
+type SecretProvider interface {
+	BuildEnv(ctx context.Context, projectID string) ([]string, error)
+	RuntimeEnv(ctx context.Context, projectID string) ([]string, error)
+	Redactor() *redact.Redactor
+	NewRedactor(ctx context.Context) (*redact.Redactor, error)
+}
+
+// TokenSource issues GitHub installation tokens for private source fetch.
+type TokenSource interface {
+	InstallationToken(ctx context.Context, installationID int64) (string, time.Time, error)
+}
+
+// Options wires the pipeline.
+type Options struct {
+	DB       *db.DB
+	Secrets  SecretProvider
+	Builder  ImageBuilder
+	Deployer Deployer
+	Tokens   TokenSource
+	Hub      *logstream.Hub
+	DataDir  string
+	Logger   *slog.Logger
+	RootCtx  context.Context
+}
+
+// Pipeline launches background build and deploy jobs.
+type Pipeline struct {
+	db       *db.DB
+	secrets  SecretProvider
+	builder  ImageBuilder
+	deployer Deployer
+	tokens   TokenSource
+	hub      *logstream.Hub
+	dataDir  string
+	log      *slog.Logger
+	root     context.Context
+
+	lockMu sync.Mutex
+	locks  map[string]*sync.Mutex
+	wg     sync.WaitGroup
+}
+
+// New builds a pipeline.
+func New(opts Options) *Pipeline {
+	if opts.Logger == nil {
+		opts.Logger = slog.Default()
+	}
+	if opts.Hub == nil {
+		opts.Hub = logstream.NewHub()
+	}
+	if opts.RootCtx == nil {
+		opts.RootCtx = context.Background()
+	}
+	return &Pipeline{
+		db: opts.DB, secrets: opts.Secrets, builder: opts.Builder, deployer: opts.Deployer,
+		tokens: opts.Tokens, hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
+		root: opts.RootCtx, locks: make(map[string]*sync.Mutex),
+	}
+}
+
+// Hub returns the shared log hub.
+func (p *Pipeline) Hub() *logstream.Hub { return p.hub }
+
+// Wait blocks for background jobs during shutdown.
+func (p *Pipeline) Wait() { p.wg.Wait() }
+
+// BuildAndDeploy queues a local source build and deploy.
+func (p *Pipeline) BuildAndDeploy(ctx context.Context, projectID, commit string) (*db.Deployment, error) {
+	project, cfg, err := p.projectConfig(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BuildMode == db.BuildModeRemote {
+		return nil, ErrRemoteBuild
+	}
+	dep := &db.Deployment{
+		ProjectID: projectID,
+		Status:    db.DeployBuilding,
+		CommitSHA: commit,
+	}
+	if err := p.db.CreateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	tag := commit
+	if tag == "" {
+		tag = dep.ID
+	}
+	dep.ImageRef = builder.LocalImageRef(project.Slug, tag)
+	if err := p.db.UpdateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	p.start(func() { p.runBuild(project.ID, dep.ID) })
+	return dep, nil
+}
+
+// DeployImage queues a deployment from an existing image.
+func (p *Pipeline) DeployImage(ctx context.Context, projectID, imageRef, commit string) (*db.Deployment, error) {
+	if imageRef == "" {
+		return nil, errors.New("pipeline: image reference is required")
+	}
+	dep := &db.Deployment{
+		ProjectID: projectID,
+		Status:    db.DeployQueued,
+		CommitSHA: commit,
+		ImageRef:  imageRef,
+	}
+	if err := p.db.CreateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	p.start(func() { p.runDeploy(projectID, dep.ID) })
+	return dep, nil
+}
+
+// QueueRemote records a push and waits for the CI image webhook.
+func (p *Pipeline) QueueRemote(ctx context.Context, projectID, commit string) (*db.Deployment, error) {
+	project, cfg, err := p.projectConfig(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.BuildMode != db.BuildModeRemote {
+		return p.BuildAndDeploy(ctx, projectID, commit)
+	}
+	if existing, err := p.db.FindQueuedDeploymentByCommit(ctx, projectID, commit); err == nil {
+		return existing, nil
+	}
+	image := builder.RemoteImageRef(project.RepoFullName, commit)
+	dep := &db.Deployment{
+		ProjectID: projectID,
+		Status:    db.DeployQueued,
+		CommitSHA: commit,
+		ImageRef:  image,
+	}
+	if err := p.db.CreateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	p.writeLog(projectID, dep.ID, "Waiting for the remote CI image "+image)
+	return dep, nil
+}
+
+// AcceptRemote starts a queued remote deployment once CI has pushed its image.
+func (p *Pipeline) AcceptRemote(ctx context.Context, projectID, commit, imageRef string) (*db.Deployment, error) {
+	if imageRef == "" {
+		return nil, errors.New("pipeline: image reference is required")
+	}
+	// CI can notify both through a custom build webhook and a workflow_run
+	// event. Treat the second notification as idempotent.
+	if existing, err := p.db.FindDeploymentByCommit(ctx, projectID, commit); err == nil && existing.ImageRef == imageRef {
+		switch existing.Status {
+		case db.DeployQueued:
+			existing.ImageRef = imageRef
+			existing.Status = db.DeployPulling
+			if err := p.db.UpdateDeployment(ctx, existing); err != nil {
+				return nil, err
+			}
+			p.writeLog(projectID, existing.ID, "Remote image received: "+imageRef)
+			p.start(func() { p.runDeploy(projectID, existing.ID) })
+			return existing, nil
+		case db.DeployActive, db.DeployBuilding, db.DeployPulling, db.DeployStarting,
+			db.DeployHealthChecking, db.DeploySwitchingProxy, db.DeployDrainingOld:
+			return existing, nil
+		}
+	}
+	dep, err := p.db.FindQueuedDeploymentByCommit(ctx, projectID, commit)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return p.DeployImage(ctx, projectID, imageRef, commit)
+		}
+		return nil, err
+	}
+	dep.ImageRef = imageRef
+	dep.Status = db.DeployPulling
+	if err := p.db.UpdateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	p.writeLog(projectID, dep.ID, "Remote image received: "+imageRef)
+	p.start(func() { p.runDeploy(projectID, dep.ID) })
+	return dep, nil
+}
+
+// Rollback redeploys an earlier image through the blue/green engine.
+func (p *Pipeline) Rollback(ctx context.Context, target *db.Deployment) (*db.Deployment, error) {
+	if target == nil || target.ProjectID == "" {
+		return nil, errors.New("pipeline: deployment is required")
+	}
+	if target.ImageRef == "" {
+		return nil, errors.New("pipeline: target has no image to roll back to")
+	}
+	dep := &db.Deployment{
+		ProjectID:            target.ProjectID,
+		Status:               db.DeployQueued,
+		CommitSHA:            target.CommitSHA,
+		ImageRef:             target.ImageRef,
+		PreviousDeploymentID: target.ID,
+	}
+	if err := p.db.CreateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	p.writeLog(target.ProjectID, dep.ID, "Rollback requested to image "+target.ImageRef)
+	p.start(func() { p.runDeploy(target.ProjectID, dep.ID) })
+	return dep, nil
+}
+
+func (p *Pipeline) runBuild(projectID, deploymentID string) {
+	unlock := p.lock(projectID)
+	defer unlock()
+	ctx, cancel := context.WithTimeout(p.root, 2*time.Hour)
+	defer cancel()
+
+	project, cfg, err := p.projectConfig(ctx, projectID)
+	if err != nil {
+		p.failBuild(deploymentID, err)
+		return
+	}
+	dep, err := p.db.GetDeployment(ctx, deploymentID)
+	if err != nil {
+		p.log.Error("load build deployment", "deployment", deploymentID, "err", err)
+		return
+	}
+	sink := p.sink(ctx, deploymentID)
+	defer sink.Close()
+	p.writeLogWriter(deploymentID, sink, "Build started for "+project.RepoFullName)
+
+	src := filepath.Join(p.dataDir, "builds", deploymentID)
+	defer os.RemoveAll(src)
+	token := p.sourceToken(ctx, project)
+	ref := dep.CommitSHA
+	if ref == "" {
+		ref = project.Branch
+	}
+	if err := p.builder.Fetch(ctx, builder.FetchRequest{
+		FullName: project.RepoFullName,
+		Ref:      ref,
+		Token:    token,
+		Dest:     src,
+	}); err != nil {
+		p.failBuild(deploymentID, err)
+		return
+	}
+	buildEnv, err := p.secrets.BuildEnv(ctx, projectID)
+	if err != nil {
+		p.failBuild(deploymentID, err)
+		return
+	}
+	result, err := p.builder.Build(ctx, builder.BuildRequest{
+		Project:      *project,
+		DeploymentID: dep.ID,
+		Config:       *cfg,
+		RepoDir:      src,
+		ImageRef:     dep.ImageRef,
+		CommitSHA:    dep.CommitSHA,
+		BuildEnv:     buildEnv,
+		Logs:         sink,
+	})
+	if err != nil {
+		p.failBuild(deploymentID, err)
+		return
+	}
+	p.writeLogWriter(deploymentID, sink, "Build complete via "+result.Tier+": "+result.ImageRef)
+	sink.Close()
+	p.runDeployLocked(projectID, deploymentID)
+}
+
+func (p *Pipeline) runDeploy(projectID, deploymentID string) {
+	unlock := p.lock(projectID)
+	defer unlock()
+	p.runDeployLocked(projectID, deploymentID)
+}
+
+func (p *Pipeline) runDeployLocked(projectID, deploymentID string) {
+	ctx, cancel := context.WithTimeout(p.root, 45*time.Minute)
+	defer cancel()
+
+	project, _, err := p.projectConfig(ctx, projectID)
+	if err != nil {
+		p.failBuild(deploymentID, err)
+		return
+	}
+	env, err := p.secrets.RuntimeEnv(ctx, projectID)
+	if err != nil {
+		p.failBuild(deploymentID, err)
+		return
+	}
+	p.writeLog(projectID, deploymentID, "Deploying candidate for "+project.Slug)
+	_, err = p.deployer.Deploy(ctx, deploy.Request{
+		ProjectID:    projectID,
+		DeploymentID: deploymentID,
+		Env:          env,
+		RegistryAuth: p.registryAuth(ctx, project),
+	})
+	if err != nil {
+		p.writeLog(projectID, deploymentID, "Deploy finished with error: "+err.Error())
+	} else {
+		p.writeLog(projectID, deploymentID, "Deployment active")
+	}
+}
+
+func (p *Pipeline) projectConfig(ctx context.Context, projectID string) (*db.Project, *db.BuildConfig, error) {
+	project, err := p.db.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg, err := p.db.GetBuildConfig(ctx, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return project, cfg, nil
+}
+
+func (p *Pipeline) registryAuth(ctx context.Context, project *db.Project) string {
+	if p.tokens == nil || project.InstallationID == nil || *project.InstallationID == 0 {
+		return ""
+	}
+	token, _, err := p.tokens.InstallationToken(ctx, *project.InstallationID)
+	if err != nil || token == "" {
+		return ""
+	}
+	payload, err := json.Marshal(map[string]string{
+		"username": "x-access-token", "password": token, "serveraddress": "ghcr.io",
+	})
+	if err != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(payload)
+}
+
+func (p *Pipeline) sourceToken(ctx context.Context, project *db.Project) string {
+	if p.tokens == nil || project.InstallationID == nil || *project.InstallationID == 0 {
+		return ""
+	}
+	token, _, err := p.tokens.InstallationToken(ctx, *project.InstallationID)
+	if err != nil {
+		p.log.Warn("github installation token failed", "project", project.ID, "err", err)
+		return ""
+	}
+	return token
+}
+
+func (p *Pipeline) failBuild(deploymentID string, cause error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if dep, err := p.db.GetDeployment(ctx, deploymentID); err == nil {
+		dep.Status = db.DeployFailed
+		dep.Error = cause.Error()
+		_ = p.db.UpdateDeployment(ctx, dep)
+		p.writeLog(dep.ProjectID, deploymentID, "Failed: "+cause.Error())
+	} else {
+		p.log.Error("record build failure", "deployment", deploymentID, "err", err)
+	}
+}
+
+func (p *Pipeline) sink(ctx context.Context, deploymentID string) *logstream.Sink {
+	r, err := p.secrets.NewRedactor(ctx)
+	if err != nil {
+		p.log.Warn("redactor creation failed; using empty redactor", "err", err)
+		r = redact.New()
+	}
+	return logstream.NewSink(p.db, p.hub, r, deploymentID, "stdout")
+}
+
+func (p *Pipeline) writeLogWriter(deploymentID string, w io.Writer, line string) {
+	if r := p.secrets.Redactor(); r != nil {
+		line = r.RedactString(line)
+	}
+	_, _ = io.WriteString(w, line+"\n")
+	_ = deploymentID
+}
+
+func (p *Pipeline) writeLog(projectID, deploymentID, line string) {
+	if r := p.secrets.Redactor(); r != nil {
+		line = r.RedactString(line)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	entry, err := p.db.AppendLog(ctx, deploymentID, "stdout", line)
+	if err != nil {
+		p.log.Warn("append log failed", "deployment", deploymentID, "err", err)
+		return
+	}
+	p.hub.Publish(*entry)
+	_ = projectID
+}
+
+// ReportStatus is installed on the deploy engine to stream stage changes.
+func (p *Pipeline) ReportStatus(ctx context.Context, deploymentID, status string) {
+	if dep, err := p.db.GetDeployment(ctx, deploymentID); err == nil {
+		p.writeLog(dep.ProjectID, deploymentID, "Stage: "+status)
+	}
+}
+
+func (p *Pipeline) start(fn func()) {
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		fn()
+	}()
+}
+
+func (p *Pipeline) lock(projectID string) func() {
+	p.lockMu.Lock()
+	mu := p.locks[projectID]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		p.locks[projectID] = mu
+	}
+	p.lockMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
+
+// Ensure compile-time compatibility.
+var (
+	_ ImageBuilder   = (*builder.Builder)(nil)
+	_ SecretProvider = (*secrets.Manager)(nil)
+)

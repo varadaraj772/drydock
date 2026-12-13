@@ -1,15 +1,32 @@
 # Scripts
 
-`scripts/install.sh` arrives in Milestone 3. It will:
+`install.sh` is the one-line installer and upgrade script for Debian and
+Ubuntu on `amd64` and `arm64`.
 
-- support Debian and Ubuntu on `amd64` and `arm64`
-- verify ports 80 and 443 are available
-- install Docker Engine when missing
-- add a 2 GB swapfile when total RAM is below 2 GB
-- download static `caddy` and `drydock` release binaries with SHA-256 checks
-- configure `caddy.service` with a Unix socket Admin API and `--resume`
-- configure `drydockd.service`
-- print a one-time setup URL (`http://<VPS_IP>:8080/setup?token=...`)
+It performs these steps:
 
-No script in this repository interpolates untrusted input into a shell
-command. Arguments are passed as explicit arrays.
+- verifies root, distribution, architecture and, on fresh installs, ports 80
+  and 443
+- detects an existing installation and preserves `/etc/caddy/caddy.json` and
+  `/etc/drydock/drydock.env` during upgrades
+- installs Docker Engine from Docker's apt repository when missing
+- adds a 2 GB swapfile when total RAM is below 2 GB
+- generates `/etc/drydock/master.key` with 32 random bytes and sets mode `0600`
+  and owner `drydock:drydock`
+- downloads static Caddy, `drydock` and `drydockd` release assets
+- verifies every download against a SHA-256 checksum
+- configures Caddy with a Unix socket Admin API and `--resume`
+- enforces `drydock` group ownership and mode `0660` on
+  `/run/caddy/admin.sock`
+- configures `caddy.service` and `drydockd.service`
+- prints the one-time setup URL from `/var/lib/drydock/setup-token`
+
+Pin a release with `DRYDOCK_VERSION=v0.1.0`. The Caddy version can be overridden
+with `CADDY_VERSION`, but a matching `CADDY_SHA256` is required unless the
+default pinned version is used.
+
+The installer never uses `eval` and never interpolates untrusted values into a
+shell command. Download or checksum failures are fatal.
+
+Release assets are produced by `make release` or the GitHub release workflow.
+Publish the contents of `dist/` as a GitHub release, including `checksums.txt`.

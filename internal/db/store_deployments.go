@@ -327,15 +327,18 @@ func (d *DB) RestoreProject(ctx context.Context, p Project) (*Project, error) {
 	switch {
 	case err == nil:
 		p.ID = existingID
-		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?, slug = ?, repo_url = ?, branch = ?, updated_at = ? WHERE id = ?`,
-			p.Name, p.Slug, p.RepoURL, p.Branch, now, p.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?, slug = ?, repo_url = ?,
+			repo_full_name = ?, branch = ?, installation_id = ?, auto_deploy = ?, updated_at = ? WHERE id = ?`,
+			p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
+			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, p.ID); err != nil {
 			return nil, fmt.Errorf("db: restore update project: %w", err)
 		}
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.ExecContext(ctx, `INSERT INTO projects
-			(id, name, slug, repo_url, branch, repo_dir, owner_id, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, '', NULL, ?, ?)`,
-			p.ID, p.Name, p.Slug, p.RepoURL, p.Branch, now, now); err != nil {
+			(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id, auto_deploy, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?)`,
+			p.ID, p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
+			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, now); err != nil {
 			return nil, fmt.Errorf("db: restore insert project: %w", err)
 		}
 	default:
@@ -363,4 +366,20 @@ func safeID(id string) bool {
 		}
 	}
 	return true
+}
+
+// FindDeploymentByCommit returns the newest deployment for a commit.
+func (d *DB) FindDeploymentByCommit(ctx context.Context, projectID, commit string) (*Deployment, error) {
+	row := d.reader.QueryRowContext(ctx, `SELECT `+deploymentColumns+` FROM deployments
+		WHERE project_id = ? AND commit_sha = ? ORDER BY created_at DESC LIMIT 1`, projectID, commit)
+	return scanDeployment(row)
+}
+
+// FindQueuedDeploymentByCommit returns a queued deployment waiting for a
+// remote image.
+func (d *DB) FindQueuedDeploymentByCommit(ctx context.Context, projectID, commit string) (*Deployment, error) {
+	row := d.reader.QueryRowContext(ctx, `SELECT `+deploymentColumns+` FROM deployments
+		WHERE project_id = ? AND commit_sha = ? AND status = ? ORDER BY created_at DESC LIMIT 1`,
+		projectID, commit, DeployQueued)
+	return scanDeployment(row)
 }

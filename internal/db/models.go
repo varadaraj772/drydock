@@ -27,15 +27,18 @@ const (
 
 // Project is a deployable application.
 type Project struct {
-	ID        string
-	Name      string
-	Slug      string
-	RepoURL   string
-	Branch    string
-	RepoDir   string
-	OwnerID   string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID             string
+	Name           string
+	Slug           string
+	RepoURL        string
+	RepoFullName   string
+	Branch         string
+	RepoDir        string
+	OwnerID        string
+	InstallationID *int64
+	AutoDeploy     bool
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
 }
 
 // BuildConfig holds per-project build and runtime overrides. Empty override
@@ -144,11 +147,39 @@ type GitHubApp struct {
 
 // User is a dashboard account.
 type User struct {
+	ID           string
+	Email        string
+	Name         string
+	Role         string
+	PasswordHash string
+	GitHubID     *int64
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+// Session is a persisted login session.
+type Session struct {
 	ID        string
-	Email     string
-	Name      string
-	Role      string
-	GitHubID  *int64
+	UserID    string
+	TokenHash []byte
+	ExpiresAt time.Time
 	CreatedAt time.Time
-	UpdatedAt time.Time
+}
+
+// GitHubInstallation is one installation of the instance GitHub App.
+type GitHubInstallation struct {
+	ID             string
+	InstallationID int64
+	AccountLogin   string
+	AccountType    string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// ProjectMember grants a user access to a project.
+type ProjectMember struct {
+	ProjectID string
+	UserID    string
+	Role      string
+	CreatedAt time.Time
 }

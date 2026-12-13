@@ -325,6 +325,7 @@ type ContainerSpec struct {
 	DeploymentID  string
 	Name          string
 	Image         string
+	Cmd           []string
 	Env           []string
 	Labels        map[string]string
 	NetworkName   string
@@ -388,6 +389,7 @@ func containerConfigs(spec ContainerSpec) (*container.Config, *container.HostCon
 
 	cfg := &container.Config{
 		Image:        spec.Image,
+		Cmd:          strslice.StrSlice(append([]string(nil), spec.Cmd...)),
 		Env:          append([]string(nil), spec.Env...),
 		Labels:       labels,
 		ExposedPorts: nat.PortSet{port: struct{}{}},

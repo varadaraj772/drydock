@@ -22,14 +22,15 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 	}
 	now := Now()
 	p := &Project{
-		ID:        NewID("prj"),
-		Name:      name,
-		Slug:      slug,
-		RepoURL:   repoURL,
-		Branch:    branch,
-		OwnerID:   ownerID,
-		CreatedAt: parseOrZero(now),
-		UpdatedAt: parseOrZero(now),
+		ID:         NewID("prj"),
+		Name:       name,
+		Slug:       slug,
+		RepoURL:    repoURL,
+		Branch:     branch,
+		OwnerID:    ownerID,
+		AutoDeploy: true,
+		CreatedAt:  parseOrZero(now),
+		UpdatedAt:  parseOrZero(now),
 	}
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
@@ -38,10 +39,17 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO projects
-		(id, name, slug, repo_url, branch, repo_dir, owner_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)`,
-		p.ID, p.Name, p.Slug, p.RepoURL, p.Branch, nullableString(p.OwnerID), now, now); err != nil {
+		(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id, auto_deploy, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, '', ?, NULL, 1, ?, ?)`,
+		p.ID, p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch, nullableString(p.OwnerID), now, now); err != nil {
 		return nil, fmt.Errorf("db: insert project: %w", err)
+	}
+	if p.OwnerID != "" {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO project_members
+			(project_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)`,
+			p.ID, p.OwnerID, now); err != nil {
+			return nil, fmt.Errorf("db: insert project owner: %w", err)
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO project_build_configs
 		(project_id, updated_at) VALUES (?, ?)`, p.ID, now); err != nil {
@@ -54,7 +62,7 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 	return p, nil
 }
 
-const projectColumns = `id, name, slug, repo_url, branch, repo_dir, COALESCE(owner_id, ''), created_at, updated_at`
+const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_dir, COALESCE(owner_id, ''), COALESCE(installation_id, 0), auto_deploy, created_at, updated_at`
 
 // GetProject returns a project by ID.
 func (d *DB) GetProject(ctx context.Context, id string) (*Project, error) {
@@ -84,6 +92,28 @@ func (d *DB) ListProjects(ctx context.Context) ([]Project, error) {
 		out = append(out, *p)
 	}
 	return out, rows.Err()
+}
+
+// UpdateProject persists editable project metadata.
+func (d *DB) UpdateProject(ctx context.Context, p *Project) error {
+	if p == nil || p.ID == "" {
+		return errors.New("db: project id is required")
+	}
+	now := Now()
+	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET
+		name = ?, slug = ?, repo_url = ?, repo_full_name = ?, branch = ?,
+		installation_id = ?, auto_deploy = ?, updated_at = ? WHERE id = ?`,
+		p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
+		nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, p.ID)
+	if err != nil {
+		return fmt.Errorf("db: update project: %w", err)
+	}
+	if err := requireAffected(res, "project", p.ID); err != nil {
+		return err
+	}
+	p.UpdatedAt = parseOrZero(now)
+	d.notify(ctx)
+	return nil
 }
 
 // SetProjectRepo updates the repository pointer and branch.
@@ -316,14 +346,22 @@ func (d *DB) DeleteEnvVar(ctx context.Context, projectID, key string) error {
 
 func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
+	var installationID int64
+	var autoDeploy int
 	var created, updated string
-	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.Branch, &p.RepoDir, &p.OwnerID, &created, &updated)
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.RepoFullName, &p.Branch, &p.RepoDir,
+		&p.OwnerID, &installationID, &autoDeploy, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: project", ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("db: scan project: %w", err)
 	}
+	if installationID != 0 {
+		id := installationID
+		p.InstallationID = &id
+	}
+	p.AutoDeploy = autoDeploy != 0
 	p.CreatedAt = parseOrZero(created)
 	p.UpdatedAt = parseOrZero(updated)
 	return &p, nil
@@ -338,6 +376,13 @@ func requireAffected(res sql.Result, kind, id string) error {
 		return fmt.Errorf("%w: %s %s", ErrNotFound, kind, id)
 	}
 	return nil
+}
+
+func nullableInt64(v *int64) any {
+	if v == nil || *v == 0 {
+		return nil
+	}
+	return *v
 }
 
 func nullableString(s string) any {

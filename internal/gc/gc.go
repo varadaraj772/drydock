@@ -83,12 +83,12 @@ func New(store Store, runtime Runtime, opts Options) *Collector {
 
 // Result reports one collection pass.
 type Result struct {
-	ProjectID      string
-	ImagesRemoved  int
-	CachePruned    bool
-	CacheReclaimed int64
-	FreePercent    float64
-	LowDisk        bool
+	ProjectID      string  `json:"project_id,omitempty"`
+	ImagesRemoved  int     `json:"images_removed"`
+	CachePruned    bool    `json:"cache_pruned"`
+	CacheReclaimed int64   `json:"cache_reclaimed"`
+	FreePercent    float64 `json:"free_percent"`
+	LowDisk        bool    `json:"low_disk"`
 }
 
 // PruneProject removes images outside the pinned set and prunes cache if disk

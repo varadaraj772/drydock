@@ -10,26 +10,34 @@ import (
 // Config holds all instance paths. Every value can be overridden with an
 // environment variable; CLI flags take precedence over both.
 type Config struct {
-	DataDir       string
-	DBPath        string
-	ReposDir      string
-	MasterKeyPath string
-	CaddySocket   string
-	ListenAddr    string
-	TOMLPath      string
+	DataDir        string
+	DBPath         string
+	ReposDir       string
+	MasterKeyPath  string
+	CaddySocket    string
+	ListenAddr     string
+	TOMLPath       string
+	SetupTokenFile string
+	SetupToken     string
+	PublicURL      string
+	RailpackBin    string
 }
 
 // Load returns defaults with environment overrides applied.
 func Load() Config {
 	dataDir := env("DRYDOCK_DATA_DIR", "/var/lib/drydock")
 	c := Config{
-		DataDir:       dataDir,
-		DBPath:        env("DRYDOCK_DB", filepath.Join(dataDir, "drydock.db")),
-		ReposDir:      env("DRYDOCK_REPOS_DIR", filepath.Join(dataDir, "repos")),
-		MasterKeyPath: env("DRYDOCK_MASTER_KEY", "/etc/drydock/master.key"),
-		CaddySocket:   env("DRYDOCK_CADDY_ADMIN", "/run/caddy/admin.sock"),
-		ListenAddr:    env("DRYDOCK_LISTEN", ":8080"),
-		TOMLPath:      env("DRYDOCK_TOML", filepath.Join(dataDir, "drydock.toml")),
+		DataDir:        dataDir,
+		DBPath:         env("DRYDOCK_DB", filepath.Join(dataDir, "drydock.db")),
+		ReposDir:       env("DRYDOCK_REPOS_DIR", filepath.Join(dataDir, "repos")),
+		MasterKeyPath:  env("DRYDOCK_MASTER_KEY", "/etc/drydock/master.key"),
+		CaddySocket:    env("DRYDOCK_CADDY_ADMIN", "/run/caddy/admin.sock"),
+		ListenAddr:     env("DRYDOCK_LISTEN", ":8080"),
+		TOMLPath:       env("DRYDOCK_TOML", filepath.Join(dataDir, "drydock.toml")),
+		SetupTokenFile: env("DRYDOCK_SETUP_TOKEN_FILE", filepath.Join(dataDir, "setup-token")),
+		SetupToken:     os.Getenv("DRYDOCK_SETUP_TOKEN"),
+		PublicURL:      os.Getenv("DRYDOCK_PUBLIC_URL"),
+		RailpackBin:    env("DRYDOCK_RAILPACK", "railpack"),
 	}
 	return c
 }

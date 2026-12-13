@@ -30,14 +30,17 @@ type Snapshot struct {
 
 // Project is one topology entry.
 type Project struct {
-	ID      string `toml:"id"`
-	Name    string `toml:"name"`
-	Slug    string `toml:"slug"`
-	RepoURL string `toml:"repo_url"`
-	Branch  string `toml:"branch"`
-	Build   Build  `toml:"build"`
-	Route   *Route `toml:"route,omitempty"`
-	Env     []Env  `toml:"env,omitempty"`
+	ID             string `toml:"id"`
+	Name           string `toml:"name"`
+	Slug           string `toml:"slug"`
+	RepoURL        string `toml:"repo_url"`
+	RepoFullName   string `toml:"repo_full_name,omitempty"`
+	Branch         string `toml:"branch"`
+	InstallationID *int64 `toml:"installation_id,omitempty"`
+	AutoDeploy     *bool  `toml:"auto_deploy,omitempty"`
+	Build          Build  `toml:"build"`
+	Route          *Route `toml:"route,omitempty"`
+	Env            []Env  `toml:"env,omitempty"`
 }
 
 // Build holds non-secret build and runtime overrides.
@@ -80,12 +83,16 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 		if err != nil {
 			return Snapshot{}, fmt.Errorf("state: build config for %s: %w", p.Slug, err)
 		}
+		autoDeploy := p.AutoDeploy
 		entry := Project{
-			ID:      p.ID,
-			Name:    p.Name,
-			Slug:    p.Slug,
-			RepoURL: sanitizeRepoURL(p.RepoURL),
-			Branch:  p.Branch,
+			ID:             p.ID,
+			Name:           p.Name,
+			Slug:           p.Slug,
+			RepoURL:        sanitizeRepoURL(p.RepoURL),
+			RepoFullName:   p.RepoFullName,
+			Branch:         p.Branch,
+			InstallationID: p.InstallationID,
+			AutoDeploy:     &autoDeploy,
 			Build: Build{
 				Mode:           cfg.BuildMode,
 				DockerfilePath: cfg.DockerfilePath,
@@ -139,6 +146,14 @@ func cloneSnapshot(s Snapshot) Snapshot {
 		if s.Projects[i].Route != nil {
 			route := *s.Projects[i].Route
 			s.Projects[i].Route = &route
+		}
+		if s.Projects[i].InstallationID != nil {
+			id := *s.Projects[i].InstallationID
+			s.Projects[i].InstallationID = &id
+		}
+		if s.Projects[i].AutoDeploy != nil {
+			auto := *s.Projects[i].AutoDeploy
+			s.Projects[i].AutoDeploy = &auto
 		}
 	}
 	return s
@@ -265,12 +280,19 @@ func (r *Restorer) Restore(ctx context.Context, s Snapshot) (Report, error) {
 	report := Report{IDMap: make(map[string]string, len(s.Projects))}
 	var errs []error
 	for _, p := range s.Projects {
+		autoDeploy := true
+		if p.AutoDeploy != nil {
+			autoDeploy = *p.AutoDeploy
+		}
 		project, err := r.DB.RestoreProject(ctx, db.Project{
-			ID:      p.ID,
-			Name:    p.Name,
-			Slug:    p.Slug,
-			RepoURL: p.RepoURL,
-			Branch:  p.Branch,
+			ID:             p.ID,
+			Name:           p.Name,
+			Slug:           p.Slug,
+			RepoURL:        p.RepoURL,
+			RepoFullName:   p.RepoFullName,
+			Branch:         p.Branch,
+			InstallationID: p.InstallationID,
+			AutoDeploy:     autoDeploy,
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("restore project %s: %w", p.Slug, err))
@@ -361,6 +383,9 @@ func validate(s Snapshot) error {
 		}
 		if p.Build.MemoryBytes < 0 || p.Build.NanoCPUs < 0 {
 			return fmt.Errorf("state: project %s has negative resource limits", p.Slug)
+		}
+		if p.InstallationID != nil && *p.InstallationID < 0 {
+			return fmt.Errorf("state: project %s has a negative installation id", p.Slug)
 		}
 		seen := make(map[string]struct{}, len(p.Env))
 		for _, e := range p.Env {

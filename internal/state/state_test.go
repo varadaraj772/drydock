@@ -135,9 +135,26 @@ func TestRestoreRoundTripWithBundle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	appPEM := []byte("-----BEGIN TEST KEY-----\ndummy\n-----END TEST KEY-----")
+	pemEnc, err := manager1.SealInstance("github_app_pem", "pem", appPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhookEnc, err := manager1.SealInstance("github_webhook_secret", "webhook_secret", []byte("webhook-value"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d1.UpsertGitHubApp(context.Background(), db.GitHubApp{
+		ID: "default", AppID: 123, Slug: "drydock-test", PEMEnc: pemEnc, WebhookSecretEnc: webhookEnc,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	bundle, err := state.ExportBundle(context.Background(), d1, manager1)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if bundle.GitHubApp == nil || bundle.GitHubApp.AppID != 123 {
+		t.Fatalf("github app missing from bundle: %+v", bundle.GitHubApp)
 	}
 	sealed, err := state.EncryptBundle(cipher, bundle)
 	if err != nil {
@@ -159,7 +176,7 @@ func TestRestoreRoundTripWithBundle(t *testing.T) {
 	}
 
 	manager2 := secrets.New(d2, cipher)
-	envCount, secretCount, err := state.ApplyBundle(context.Background(), manager2, decodedBundle, report.IDMap)
+	envCount, secretCount, err := state.ApplyBundle(context.Background(), d2, manager2, decodedBundle, report.IDMap)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +210,17 @@ func TestRestoreRoundTripWithBundle(t *testing.T) {
 	}
 	if !bytes.Contains(pem, []byte("very-secret")) {
 		t.Fatalf("instance secret not restored: %q", pem)
+	}
+	restoredApp, err := d2.GetGitHubApp(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoredApp.AppID != 123 || restoredApp.Slug != "drydock-test" {
+		t.Fatalf("github app not restored: %+v", restoredApp)
+	}
+	restoredPEM, err := manager2.OpenInstance("github_app_pem", "pem", restoredApp.PEMEnc)
+	if err != nil || !bytes.Equal(restoredPEM, appPEM) {
+		t.Fatalf("github app pem mismatch: %v", err)
 	}
 
 	// Every restored env value must be encrypted at rest.

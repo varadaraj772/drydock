@@ -1,0 +1,212 @@
+# VPS smoke test
+
+Use this checklist on a fresh Debian or Ubuntu VPS after running
+`scripts/install.sh`, ideally before announcing the release.
+
+## Prerequisites
+
+- Debian 12 or Ubuntu 22.04/24.04
+- root or sudo access
+- a domain with an A/AAAA record pointing to the VPS
+- ports 80 and 443 reachable from the internet
+- a GitHub account and a small test repository
+- Docker and Caddy installed by the installer
+
+## 1. Install and check services
+
+Run the installer:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
+```
+
+Check both services:
+
+```sh
+sudo systemctl status caddy --no-pager
+sudo systemctl status drydockd --no-pager
+sudo journalctl -u drydockd -n 80 --no-pager
+```
+
+Both services should be `active (running)`. The installer fails if Caddy does
+not create its admin socket or if `drydockd` does not stay active.
+
+Check the security-sensitive paths:
+
+```sh
+sudo stat -c '%U:%G %a %n' /run/caddy/admin.sock
+sudo stat -c '%U:%G %a %n' /etc/drydock/master.key
+sudo ss -ltnp | grep -E ':(80|443|8080)\b'
+```
+
+Expected:
+
+- `/run/caddy/admin.sock` is `caddy:drydock` with mode `660`
+- `/etc/drydock/master.key` is `drydock:drydock` with mode `600`, 32 bytes
+- Caddy listens on 80 and 443
+- Drydock listens on 8080
+- no listener on TCP port 2019
+
+Check the health endpoint:
+
+```sh
+curl -fsS http://127.0.0.1:8080/healthz
+```
+
+Expected JSON includes `"status":"ok"` and `"database":"ok"`.
+
+## 2. Complete setup and verify HTTPS
+
+Open the one-time setup URL printed by the installer:
+
+```text
+http://<VPS_IP>:8080/setup?token=<token>
+```
+
+Create the administrator account. Enter the real panel domain, for example
+`drydock.example.com`. If automatic HTTPS has not finished yet, wait for Caddy
+to obtain the certificate.
+
+Verify HTTPS and the certificate chain:
+
+```sh
+curl -fsSI https://drydock.example.com/
+curl -fsS https://drydock.example.com/healthz
+```
+
+Open the panel over HTTPS and sign in. The session cookie should be marked
+`Secure`, `HttpOnly`, and `SameSite=Lax` in the browser developer tools.
+
+## 3. Connect GitHub
+
+1. Open the GitHub view in the panel over the HTTPS domain.
+2. Start the manifest flow and create the prefilled GitHub App.
+3. Install the app on the test account or organization.
+4. Return to Drydock, load installations and select the installation.
+5. Choose a test repository and load branches.
+6. Import the repository with a route host and health path.
+
+Confirm the repository appears in the project list and the route host points
+at the VPS.
+
+## 4. Deploy and verify the state machine
+
+If using remote CI:
+
+1. Download the workflow from the project page.
+2. Add `.github/workflows/drydock-deploy.yml` to the repository.
+3. Add repository Actions secrets `DRYDOCK_URL` and
+   `DRYDOCK_WEBHOOK_SECRET`.
+4. Push a commit to the configured branch.
+5. Confirm the GitHub Actions workflow completes and Drydock receives the
+   deployment notification.
+
+If using local builds:
+
+1. Set the build mode to local.
+2. Start a deployment from the project page.
+3. Follow the build log.
+
+Verify:
+
+- the deployment passes through `PULLING`, `STARTING_CANDIDATE`,
+  `HEALTH_CHECKING`, `SWITCHING_PROXY`, `DRAINING_OLD`, and `ACTIVE`
+- the route returns the application response over HTTPS
+- the previous container is stopped only after the stability window
+- the deployment log panel reconnects automatically if the network is
+  interrupted
+
+## 5. Verify live SSE logs and secret redaction
+
+Open the deployment log panel and confirm new lines arrive while a deployment is
+running.
+
+For redaction, use a temporary project or a temporary build setting:
+
+1. Add a build-time environment variable:
+
+   ```text
+   SMOKE_SECRET=redaction-check-7f3c1a
+   ```
+
+2. Set a temporary install or build command that prints the variable, then
+   start a local build. For example, a Railpack install command can echo the
+   variable when it is present.
+3. Watch the SSE log and the persisted log endpoint:
+
+   ```sh
+   curl -b cookies.txt https://drydock.example.com/api/deployments/<id>/logs
+   ```
+
+Expected:
+
+- the literal value `redaction-check-7f3c1a` does not appear
+- `[REDACTED]` appears in its place
+- searching the SQLite log table does not find the raw value
+
+Remove the temporary command and secret after the test.
+
+## 6. Verify rollback
+
+1. Deploy a second revision that changes the visible response.
+2. Confirm the route serves the second response.
+3. Open the deployment list and roll back to the first revision.
+4. Confirm the route returns the first response and the new deployment reaches
+   `ACTIVE`.
+5. Check that `ROLLED_BACK` appears if you test an intentionally failing
+   candidate.
+6. Confirm the previous container remains available during a failed stability
+   window.
+
+## 7. Verify webhook handling
+
+Push a commit to the configured branch and check that:
+
+- a matching branch push creates a deployment or queues a remote CI deployment
+- a push to a different branch does not deploy
+- replaying the same GitHub delivery ID does not create a second deployment
+- an invalid `X-Hub-Signature-256` value returns 401
+
+## 8. Verify doctor and export
+
+```sh
+sudo drydock doctor
+sudo drydock export --out /tmp/drydock-smoke.toml
+sudo head -40 /tmp/drydock-smoke.toml
+```
+
+Confirm:
+
+- doctor reports the database, master key, Caddy socket, Docker socket and data
+  directory as healthy or expected
+- the TOML contains project, build and route topology
+- the TOML does not contain environment values, GitHub PEM material or webhook
+  secrets
+- `sudo drydock export --with-secrets --bundle /tmp/drydock-smoke.secrets.enc`
+  creates a bundle with mode `600`
+
+## 9. Verify restart recovery
+
+```sh
+sudo systemctl restart caddy
+sudo systemctl restart drydockd
+```
+
+Wait for both services, then confirm:
+
+- the panel still loads over HTTPS
+- existing projects and deployments are present
+- the active route still serves the application
+- Caddy routes survive the restart
+- `curl -fsS http://127.0.0.1:8080/healthz` still reports healthy
+
+## 10. Cleanup
+
+If this is a disposable test VPS:
+
+```sh
+sudo systemctl stop drydockd caddy
+```
+
+Remove DNS records, the test GitHub App, the test repository secrets and any
+temporary environment variables. Do not publish the VPS or test credentials.

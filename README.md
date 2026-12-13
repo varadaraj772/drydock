@@ -1,209 +1,249 @@
 # Drydock
 
-Drydock is a self-hosted platform for deploying applications to a single
-server. It ships as one static Go binary plus a React dashboard embedded in
-that binary. No Postgres, Redis, Swarm or host language runtime required.
+Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
+builds applications from a GitHub repository, runs them in hardened Docker
+containers, routes traffic through Caddy, and gives you a dashboard for
+releases, logs and rollback.
 
-**Status: Milestone 2 (deploy and rollback engine) is implemented.** GitHub
-flow, dashboard and installer land in milestone 3.
-
-## Design targets
-
-- 25 to 60 MB idle RAM for the daemon and dashboard
-- Sub-millisecond reverse proxy decisions via Caddy
-- SQLite in WAL mode with one writer and a separate read-only pool
-- Zero shell execution: Docker Engine API and explicit argument slices only
-- All secrets encrypted at rest with AES-256-GCM
-- Streaming log redaction before persistence or SSE broadcast
-- Per-project Docker network isolation and hardened containers
-- Readiness-gated blue/green deploys with automatic rollback
-
-## Milestone 1
-
-Implemented and unit tested:
-
-- `modernc.org/sqlite` connection layer:
-  - `OFDLocking(true)` and `Fdatasync(true)` on Linux before the first open
-  - WAL, NORMAL synchronous, foreign keys, 32 MB page cache, 5 s busy timeout
-  - single-connection writer pool and a separate read-only reader pool
-  - schema migrations with `PRAGMA user_version`
-- AES-256-GCM master key at `/etc/drydock/master.key` (created 0600, 0700 dir)
-  with permission checks and versioned ciphertext envelopes
-- Secret manager for project env vars and instance secrets (GitHub PEM,
-  webhook secrets, registry tokens) with AAD binding per record
-- Streaming log redactor:
-  - trie matcher, handles secrets split across writes
-  - redacts raw, base64 (padded, raw, URL-safe) and URL-encoded variants
-  - `io.Writer` wrapper plus `RedactString` for SSE frames
-- Caddy Admin API client that only dials a Unix socket:
-  - deterministic `@id` as `drydock_route_<project_id>`
-  - `POST` for first route creation
-  - `GET` for `Etag`, then `PATCH` with `If-Match`, retrying on HTTP 412
-  - idempotent route updates, delete, upstream read
-- SQLite schema and stores for projects, build config, env vars, routes,
-  deployments, logs, images, users, sessions, settings and GitHub App creds
-- `drydockd` daemon with health endpoints and graceful shutdown
-- `drydock version` and `drydock doctor`
-- 40+ tests including a live Caddy integration test
-
-## Milestone 2
-
-Implemented and unit tested without requiring a live Docker daemon:
-
-- Docker Engine SDK client using `client.FromEnv` and API version negotiation
-- Per-project bridge networks `drydock_net_<project_id>` with
-  `managed-by=drydock` and `drydock.project=<id>` labels
-- Hardened containers:
-  - `CapDrop: ["ALL"]`
-  - `SecurityOpt: ["no-new-privileges"]`
-  - explicit memory, memory-swap and NanoCPU limits
-  - Docker-allocated ephemeral ports bound only to `127.0.0.1`
-  - runtime env only through `container.Config.Env`
-  - `managed-by`, project and deployment labels
-  - restart policy disabled so crashes are visible to the supervisor
-- Blue/green deployment engine:
-  - `QUEUED -> PULLING -> STARTING_CANDIDATE -> HEALTH_CHECKING ->
-    SWITCHING_PROXY -> DRAINING_OLD -> ACTIVE`
-  - HTTP 200 or TCP readiness probes with configurable grace and timeout
-  - route pinned to the known-good upstream before every swap
-  - Caddy upstream PATCH with optimistic concurrency
-  - post-switch stability window, default 30 seconds
-  - automatic rollback to the previous upstream on non-zero exit, restart
-    loop, OOM kill or inspect failure
-  - previous container kept running until the candidate is stable
-  - per-project deploy serialization
-- Lifecycle-aware GC:
-  - pins the active image plus the newest `retain_count` deployments
-  - removes only tracked, unpinned project images
-  - prunes unused Builder cache below 15 percent free disk via `statfs`
-- Declarative state:
-  - deterministic TOML snapshot of projects, builds, routes and env key names
-  - atomic `0600` writes and a DB mutation hook that keeps the mirror current
-  - `drydock export` and `drydock restore`
-  - optional AES-256-GCM encrypted secret bundle with env values and
-    instance secrets
-- `drydock doctor` still checks host wiring; no shell is used anywhere
-
-### Export and restore
+The daemon is one static Go binary with the React dashboard embedded. There is
+no Postgres, Redis, Node, PHP or JVM runtime on the host. The measured idle
+memory footprint is about 19 MB.
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
+```
+
+The installer prints a one-time setup URL. Create the administrator, connect a
+GitHub App, import a repository and deploy.
+
+## Why Drydock
+
+- **Small:** one static binary, embedded dashboard, SQLite in WAL mode.
+- **Fast:** Caddy handles proxying and TLS, updates are atomic, and blue/green
+  releases keep the old container alive until the new one is stable.
+- **Zero runtime dependencies:** no external database, message queue, Node,
+  PHP or JVM runtime. Docker and Caddy are the only host services.
+- **Secret safe:** AES-256-GCM at rest, build-time and runtime variables kept
+  separate, and streaming log redaction before persistence or SSE.
+- **Recoverable:** health-gated blue/green swaps, automatic rollback on early
+  crashes, retained rollback images and deterministic topology export.
+- **Zero-config builds:** Dockerfile, Railpack auto-detection, or explicit
+  command overrides. Remote GitHub Actions builds are the default for small
+  VPS instances.
+
+## Requirements
+
+- Debian or Ubuntu on `amd64` or `arm64`
+- root access for the installer
+- ports 80 and 443 available
+- a DNS record pointing at the server for each application hostname
+- Docker Engine, Caddy and systemd, installed by the script if missing
+- for local Railpack builds only: `railpack` and `docker buildx`
+
+## Quick start
+
+1. Run the installer:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
+   ```
+
+   Pin a release or choose a custom repository if needed:
+
+   ```sh
+   DRYDOCK_VERSION=v0.1.0 sudo -E sh scripts/install.sh
+   ```
+
+2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
+   the administrator account.
+
+3. Open **GitHub**, create the prefilled GitHub App, install it on your
+   account, then load repositories and import one.
+
+4. Set the route hostname, container port and health path. Choose remote CI or
+   local builds.
+
+5. Deploy. Follow the build and deployment log in the project view, then check
+   the route.
+
+The generated remote CI workflow is available from the project page. Add it to
+`.github/workflows/drydock-deploy.yml` and configure `DRYDOCK_URL` and
+`DRYDOCK_WEBHOOK_SECRET` as repository Actions secrets. The webhook secret is
+shown in the GitHub App settings.
+
+## Architecture
+
+```
+Browser
+   |
+   v
+Caddy :80/:443  <--- TLS, host routes, automatic certificates
+   |  Unix admin socket /run/caddy/admin.sock, mode 0660
+   v
+drydockd
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db)
+   |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
+   |-- Docker Engine SDK over /var/run/docker.sock
+   |     |-- per-project bridge network drydock_net_<project_id>
+   |     |-- hardened candidate container on 127.0.0.1:<ephemeral>
+   |     |-- readiness probe, blue/green upstream swap, stability window
+   |-- build pipeline
+   |     |-- Dockerfile through BuildKit
+   |     |-- Railpack prepare/build for framework detection
+   |     |-- generated GitHub Actions workflow and GHCR image deploy
+   |-- embedded React dashboard and SSE log stream
+```
+
+Release flow:
+
+```
+QUEUED -> BUILDING/PULLING -> STARTING_CANDIDATE -> HEALTH_CHECKING
+       -> SWITCHING_PROXY -> DRAINING_OLD -> ACTIVE
+                                  |
+                                  +--> crash or restart loop -> ROLLED_BACK
+```
+
+## CLI
+
+```text
+drydock serve [daemon flags]     Run the daemon
+drydock doctor                   Check the host, key, database and Caddy socket
+drydock export [flags]           Write drydock.toml and optional encrypted bundle
+drydock restore [flags]          Reconcile drydock.toml into SQLite
+drydock upgrade [flags]          Install a newer GitHub release
+drydock version                  Print build information
+drydock help                     Show help
+```
+
+Examples:
+
+```sh
+drydock serve --listen 127.0.0.1:8080 --db /var/lib/drydock/drydock.db
+drydock doctor
 drydock export --out /var/lib/drydock/drydock.toml
+drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
+drydock restore --in backup.toml --bundle backup.secrets.enc
+drydock upgrade --version v0.1.0
+drydock upgrade --no-restart
+```
+
+`drydock serve` executes the sibling `drydockd` binary and forwards all flags.
+`drydock upgrade` verifies the release SHA-256 checksums before replacing both
+binaries and restarting `drydockd`.
+
+## Configuration
+
+The daemon reads environment variables. CLI flags override them.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DRYDOCK_DATA_DIR` | `/var/lib/drydock` | data directory |
+| `DRYDOCK_DB` | `<data>/drydock.db` | SQLite database |
+| `DRYDOCK_MASTER_KEY` | `/etc/drydock/master.key` | AES-256-GCM key |
+| `DRYDOCK_CADDY_ADMIN` | `/run/caddy/admin.sock` | Caddy admin Unix socket |
+| `DRYDOCK_LISTEN` | `:8080` | dashboard and API listener |
+| `DRYDOCK_TOML` | `<data>/drydock.toml` | declarative topology mirror |
+| `DRYDOCK_SETUP_TOKEN` | generated | one-time bootstrap token |
+| `DRYDOCK_SETUP_TOKEN_FILE` | `<data>/setup-token` | bootstrap token file |
+| `DRYDOCK_PUBLIC_URL` | request host | public panel URL and GitHub callback base |
+| `DRYDOCK_GITHUB_API` | `https://api.github.com` | GitHub API base |
+| `DRYDOCK_GITHUB_WEB` | `https://github.com` | GitHub web base |
+| `DRYDOCK_RAILPACK` | `railpack` | Railpack binary |
+| `BUILDKIT_HOST` | managed local builder | external BuildKit endpoint |
+
+Installer-only variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `DRYDOCK_VERSION` | release tag or `latest` |
+| `DRYDOCK_REPO` | release repository, default `varadaraj772/drydock` |
+| `CADDY_VERSION` | Caddy release version |
+| `CADDY_SHA256` | required when overriding the default Caddy version |
+
+## Security
+
+- Secrets are encrypted with AES-256-GCM and bound to their logical record
+  with additional authenticated data.
+- The master key is a 32-byte file with mode `0600`, owned by `drydock`.
+- Build-time variables never reach runtime containers. Runtime values are
+  decrypted only when creating the container and are injected as
+  `container.Config.Env`.
+- Build and deployment logs pass through streaming redaction before SQLite
+  persistence and SSE broadcast.
+- Caddy's admin API is reachable only through a Unix socket owned by
+  `caddy:drydock` with mode `0660`. TCP port 2019 is not used.
+- App containers drop all capabilities, set `no-new-privileges`, run with
+  explicit memory and CPU limits, and publish only on loopback.
+- Project and log routes enforce admin or project-membership checks.
+- GitHub webhooks use constant-time HMAC-SHA256 verification and delivery
+  replay protection.
+
+See [docs/SECURITY.md](docs/SECURITY.md) for the threat model, residual risks
+and vulnerability reporting instructions.
+
+## Backup and restore
+
+The TOML mirror contains non-secret topology. Use the encrypted bundle to move
+environment values, instance secrets and GitHub App credentials:
+
+```sh
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
 ```
 
-The TOML file never contains secret values. The bundle is encrypted with the
-instance master key, so restoring to a new server requires copying
-`/etc/drydock/master.key` in addition to the bundle. Both files are written
-with `0600`.
+The bundle is encrypted with the instance master key. To restore on a new
+server, copy `/etc/drydock/master.key` together with the bundle. Both files are
+written with mode `0600`.
 
-## Layout
+## Development
 
-```
-cmd/drydock          operator CLI
-cmd/drydockd         daemon
-internal/api         HTTP API and embedded dashboard (dashboard in M3)
-internal/builder     Dockerfile / Railpack / GitHub Actions pipeline (M2/M3)
-internal/caddy       Caddy Admin API over Unix socket
-internal/config      paths and environment defaults
-internal/crypto      master key and AES-256-GCM
-internal/db          SQLite pools, migrations, stores
-internal/deploy      blue/green state machine, health probes, Caddy adapter
-internal/docker      Docker Engine API wrapper, container hardening
-internal/gc          lifecycle-aware image and BuildKit cache collector
-internal/redact      streaming secret redaction
-internal/secrets     encrypted env vars, instance secrets, redaction index
-internal/state       TOML mirror, export/restore, encrypted secret bundles
-web                  React + TypeScript + Vite + Tailwind dashboard (M3)
-scripts              installer and release helpers (M3)
-```
-
-## Build
-
-Requires Go 1.26 or newer. The frontend toolchain is only needed for
-milestone 3.
+Requires Go 1.26 or newer. Node 22 or newer is only needed to rebuild the
+dashboard.
 
 ```sh
-make build          # bin/drydock and bin/drydockd, CGO disabled, -s -w
+make web       # build web/dist with Vite
+make build     # static drydock and drydockd in bin/
 make test
 make test-race
 make vet
+make release   # linux amd64/arm64 binaries and dist/checksums.txt
 ```
 
-The binaries are static Go binaries:
+`web/dist` is ignored by Git except for a placeholder. `make build` and the
+release workflow build it automatically when `web/dist/index.html` is missing.
+
+Live Docker and Caddy integration tests:
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" ./cmd/drydockd
-```
+DOCKER_HOST="unix://$HOME/.docker/run/docker.sock" \
+  go test -tags=integration ./internal/docker ./internal/deploy -v
 
-## Run locally
-
-The daemon defaults to production paths. Override them for local work:
-
-```sh
-export DRYDOCK_DATA_DIR="$PWD/.drydock"
-export DRYDOCK_DB="$PWD/.drydock/drydock.db"
-export DRYDOCK_MASTER_KEY="$PWD/.drydock/master.key"
-export DRYDOCK_CADDY_ADMIN="$PWD/.drydock/admin.sock"
-export DRYDOCK_LISTEN="127.0.0.1:8080"
-
-go run ./cmd/drydockd
-curl -s localhost:8080/healthz
-go run ./cmd/drydock doctor
-```
-
-Caddy must expose its Admin API on a Unix socket, never TCP:
-
-```json
-{
-  "admin": { "listen": "unix//run/caddy/admin.sock" },
-  "apps": {
-    "http": {
-      "servers": {
-        "drydock": {
-          "listen": [":80", ":443"],
-          "routes": []
-        }
-      }
-    }
-  }
-}
-```
-
-Run Caddy with `--resume` so API changes and automatic certificates survive
-restarts. The socket should be owned by `root:drydock` with mode `0660`, and
-`drydockd` should run in the `drydock` group.
-
-### Caddy integration test
-
-```sh
-caddy run --config /tmp/caddy.json &
 DRYDOCK_TEST_CADDY_SOCKET=/run/caddy/admin.sock \
   go test -tags=integration ./internal/caddy -run TestRealCaddy -v
 ```
 
-## Security notes
+## Releases
 
-- Plaintext secrets are never written to SQLite, the TOML mirror or logs.
-- AAD binds each ciphertext to its logical record, so moving a ciphertext to
-  another project or key fails authentication.
-- Log redaction happens before both persistence and SSE broadcast.
-- Caddy route updates use optimistic concurrency. A missing `Etag` aborts the
-  update instead of falling back to an unsafe blind write.
-- The master key is checked for regular-file type and `0600` permissions.
-- Database reads use `mode=ro` and `query_only`.
-- Candidate containers drop all capabilities, disable privilege escalation,
-  receive explicit cgroup limits and are published only on loopback.
-- The previous container is never stopped until the new one has passed health
-  checks and the post-switch stability window.
-- The topology mirror excludes secret values. The optional bundle is encrypted
-  with AES-256-GCM and written atomically with `0600`.
+Pushing a `v*` tag runs `.github/workflows/release.yml`. The workflow builds the
+dashboard, runs the race suite, cross-compiles static Linux binaries for
+`amd64` and `arm64`, generates `checksums.txt`, and publishes a GitHub release.
+The installer and self-upgrade command consume those assets directly.
 
-## Roadmap
+Release material:
 
-1. **Milestone 3:** setup token onboarding, GitHub App manifest conversion,
-   HMAC webhook listener, Railpack and CI workflow generation, SSE logs,
-   embedded React dashboard, `scripts/install.sh`.
+- [v0.1.0 release notes](docs/RELEASE_v0.1.0.md)
+- [VPS smoke test](docs/VPS_SMOKE_TEST.md)
+
+## Limitations
+
+- Drydock is a single-server control plane by design.
+- Docker daemon access is root-equivalent. Treat the Docker socket as a root
+  credential and run Drydock only on a host you control.
+- Containers are isolated with Docker bridges and capabilities, not a separate
+  kernel or VM boundary.
+- Local Railpack builds create a privileged BuildKit builder. Remote CI is
+  recommended for small hosts.
+- GitHub flows require a publicly reachable HTTPS panel domain for webhooks.
 
 ## License
 

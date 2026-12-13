@@ -164,6 +164,26 @@ var migrations = [][]string{
 		`INSERT INTO env_key_metadata (project_id, key, is_build_time, created_at, updated_at)
 		 SELECT project_id, key, is_build_time, created_at, updated_at FROM env_vars`,
 	},
+	// 3: dashboard auth, GitHub installations and webhook replay protection
+	{
+		`ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN repo_full_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN installation_id INTEGER`,
+		`ALTER TABLE projects ADD COLUMN auto_deploy INTEGER NOT NULL DEFAULT 1`,
+		`CREATE INDEX project_members_user_idx ON project_members(user_id)`,
+		`CREATE TABLE github_installations (
+			id                TEXT PRIMARY KEY,
+			installation_id   INTEGER NOT NULL UNIQUE,
+			account_login     TEXT NOT NULL DEFAULT '',
+			account_type      TEXT NOT NULL DEFAULT '',
+			created_at        TEXT NOT NULL,
+			updated_at        TEXT NOT NULL
+		)`,
+		`CREATE TABLE github_webhook_deliveries (
+			delivery_id     TEXT PRIMARY KEY,
+			processed_at    TEXT NOT NULL
+		)`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

@@ -22,9 +22,21 @@ const bundleAAD = "drydock:export:v1"
 // SecretBundle carries decrypted secret values for one export. It must only be
 // serialised after encryption.
 type SecretBundle struct {
-	Version  int            `json:"version"`
-	Env      []BundleEnv    `json:"env,omitempty"`
-	Instance []BundleSecret `json:"instance,omitempty"`
+	Version   int              `json:"version"`
+	Env       []BundleEnv      `json:"env,omitempty"`
+	Instance  []BundleSecret   `json:"instance,omitempty"`
+	GitHubApp *BundleGitHubApp `json:"github_app,omitempty"`
+}
+
+// BundleGitHubApp carries the instance GitHub App credentials. Binary values
+// are base64 encoded before the bundle itself is encrypted.
+type BundleGitHubApp struct {
+	AppID         int64  `json:"app_id"`
+	Slug          string `json:"slug"`
+	ClientID      string `json:"client_id,omitempty"`
+	PEM           string `json:"pem"`
+	WebhookSecret string `json:"webhook_secret"`
+	ClientSecret  string `json:"client_secret,omitempty"`
 }
 
 // BundleEnv is one project environment variable.
@@ -91,14 +103,38 @@ func ExportBundle(ctx context.Context, database *db.DB, manager *secrets.Manager
 		})
 	}
 	sort.Slice(bundle.Instance, func(i, j int) bool { return bundle.Instance[i].Name < bundle.Instance[j].Name })
+	if app, err := database.GetGitHubApp(ctx); err == nil {
+		pemBytes, err := manager.OpenInstance("github_app_pem", "pem", app.PEMEnc)
+		if err != nil {
+			return SecretBundle{}, fmt.Errorf("state: export github app pem: %w", err)
+		}
+		webhookBytes, err := manager.OpenInstance("github_webhook_secret", "webhook_secret", app.WebhookSecretEnc)
+		if err != nil {
+			return SecretBundle{}, fmt.Errorf("state: export github webhook secret: %w", err)
+		}
+		bundle.GitHubApp = &BundleGitHubApp{
+			AppID: app.AppID, Slug: app.Slug, ClientID: app.ClientID,
+			PEM:           base64.StdEncoding.EncodeToString(pemBytes),
+			WebhookSecret: base64.StdEncoding.EncodeToString(webhookBytes),
+		}
+		if len(app.ClientSecretEnc) > 0 {
+			clientBytes, err := manager.OpenInstance("github_client_secret", "client_secret", app.ClientSecretEnc)
+			if err != nil {
+				return SecretBundle{}, fmt.Errorf("state: export github client secret: %w", err)
+			}
+			bundle.GitHubApp.ClientSecret = base64.StdEncoding.EncodeToString(clientBytes)
+		}
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return SecretBundle{}, err
+	}
 	return bundle, nil
 }
 
 // ApplyBundle re-encrypts and upserts bundle values. idMap translates snapshot
 // project ids to restored ids; an empty map means ids are unchanged.
-func ApplyBundle(ctx context.Context, manager *secrets.Manager, bundle SecretBundle, idMap map[string]string) (int, int, error) {
-	if manager == nil {
-		return 0, 0, errors.New("state: secret manager is required")
+func ApplyBundle(ctx context.Context, database *db.DB, manager *secrets.Manager, bundle SecretBundle, idMap map[string]string) (int, int, error) {
+	if database == nil || manager == nil {
+		return 0, 0, errors.New("state: database and secret manager are required")
 	}
 	if bundle.Version != BundleVersion {
 		return 0, 0, fmt.Errorf("state: unsupported secret bundle version %d", bundle.Version)
@@ -142,6 +178,46 @@ func ApplyBundle(ctx context.Context, manager *secrets.Manager, bundle SecretBun
 			continue
 		}
 		secretCount++
+	}
+	if bundle.GitHubApp != nil {
+		app := bundle.GitHubApp
+		pemBytes, err := base64.StdEncoding.DecodeString(app.PEM)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("state: decode github app pem: %w", err))
+		} else if webhookBytes, err := base64.StdEncoding.DecodeString(app.WebhookSecret); err != nil {
+			errs = append(errs, fmt.Errorf("state: decode github webhook secret: %w", err))
+		} else {
+			pemEnc, err := manager.SealInstance("github_app_pem", "pem", pemBytes)
+			if err != nil {
+				errs = append(errs, err)
+			} else {
+				webhookEnc, err := manager.SealInstance("github_webhook_secret", "webhook_secret", webhookBytes)
+				if err != nil {
+					errs = append(errs, err)
+				} else {
+					var clientEnc []byte
+					if app.ClientSecret != "" {
+						clientBytes, err := base64.StdEncoding.DecodeString(app.ClientSecret)
+						if err != nil {
+							errs = append(errs, fmt.Errorf("state: decode github client secret: %w", err))
+						} else {
+							clientEnc, _ = manager.SealInstance("github_client_secret", "client_secret", clientBytes)
+						}
+					}
+					if len(errs) == 0 {
+						if err := database.UpsertGitHubApp(ctx, db.GitHubApp{
+							ID: "default", AppID: app.AppID, Slug: app.Slug, PEMEnc: pemEnc,
+							WebhookSecretEnc: webhookEnc, ClientID: app.ClientID, ClientSecretEnc: clientEnc,
+						}); err != nil {
+							errs = append(errs, err)
+						}
+					}
+				}
+			}
+		}
+	}
+	if err := manager.Refresh(ctx); err != nil {
+		errs = append(errs, err)
 	}
 	return envCount, secretCount, errors.Join(errs...)
 }

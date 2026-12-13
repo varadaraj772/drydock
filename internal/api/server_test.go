@@ -33,12 +33,16 @@ func newHandler(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	manager := secrets.New(d, cipher)
-	return api.New(api.Options{
+	server, err := api.New(api.Options{
 		DB:      d,
 		Secrets: manager,
 		Caddy:   caddy.New("/nonexistent", caddy.WithTimeout(0)),
 		Version: "test",
-	}).Handler()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server.Handler()
 }
 
 func TestHealth(t *testing.T) {
@@ -93,12 +97,16 @@ func TestHealthDegradedWhenDatabaseClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	cipher, _ := crypto.NewCipher(key)
-	h := api.New(api.Options{
+	server, err := api.New(api.Options{
 		DB:      d,
 		Secrets: secrets.New(d, cipher),
 		Caddy:   caddy.New("/nonexistent"),
 		Version: "test",
-	}).Handler()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := server.Handler()
 	if err := d.Close(); err != nil {
 		t.Fatal(err)
 	}

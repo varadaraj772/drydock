@@ -171,6 +171,21 @@ func (m *Manager) GetInstanceSecret(ctx context.Context, name string) ([]byte, e
 	return plain, nil
 }
 
+// SealInstance encrypts an instance secret and returns its envelope, for
+// records stored outside the secrets table such as the GitHub App row.
+func (m *Manager) SealInstance(name, kind string, value []byte) ([]byte, error) {
+	return m.cipher.Seal(value, instanceAAD(name, kind))
+}
+
+// OpenInstance decrypts an instance-secret envelope.
+func (m *Manager) OpenInstance(name, kind string, sealed []byte) ([]byte, error) {
+	plain, err := m.cipher.Open(sealed, instanceAAD(name, kind))
+	if err != nil {
+		return nil, fmt.Errorf("secrets: decrypt instance secret %s: %w", name, err)
+	}
+	return plain, nil
+}
+
 // DeleteInstanceSecret removes a named instance secret.
 func (m *Manager) DeleteInstanceSecret(ctx context.Context, name string) error {
 	if err := m.store.DeleteSecretMaterial(ctx, name); err != nil {
@@ -183,47 +198,87 @@ func (m *Manager) DeleteInstanceSecret(ctx context.Context, name string) error {
 func (m *Manager) Refresh(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.refreshIndexLocked(ctx)
+	values, err := m.collectValues(ctx)
+	if err != nil {
+		return err
+	}
+	m.redactor.SetSecrets(values)
+	return nil
+}
+
+// NewRedactor returns an independent streaming redactor with the current
+// secrets. Each build or container log stream gets its own instance.
+func (m *Manager) NewRedactor(ctx context.Context) (*redact.Redactor, error) {
+	values, err := m.collectValues(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return redact.New(values...), nil
 }
 
 func (m *Manager) refreshIndex(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.refreshIndexLocked(ctx)
-}
-
-func (m *Manager) refreshIndexLocked(ctx context.Context) error {
-	materials, err := m.store.ListSecretMaterials(ctx)
+	values, err := m.collectValues(ctx)
 	if err != nil {
 		return err
 	}
+	m.redactor.SetSecrets(values)
+	return nil
+}
+
+func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
+	materials, err := m.store.ListSecretMaterials(ctx)
+	if err != nil {
+		return nil, err
+	}
 	projects, err := m.store.ListProjects(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var values []string
 	for _, s := range materials {
 		plain, err := m.cipher.Open(s.Ciphertext, instanceAAD(s.Name, s.Kind))
 		if err != nil {
-			return fmt.Errorf("secrets: decrypt %s during refresh: %w", s.Name, err)
+			return nil, fmt.Errorf("secrets: decrypt %s during refresh: %w", s.Name, err)
 		}
 		values = append(values, string(plain))
 	}
 	for _, p := range projects {
 		vars, err := m.store.ListEnvVars(ctx, p.ID)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		for _, v := range vars {
 			plain, err := m.cipher.Open(v.ValueEnc, envAAD(p.ID, v.Key))
 			if err != nil {
-				return fmt.Errorf("secrets: decrypt env %s/%s during refresh: %w", p.ID, v.Key, err)
+				return nil, fmt.Errorf("secrets: decrypt env %s/%s during refresh: %w", p.ID, v.Key, err)
 			}
 			values = append(values, string(plain))
 		}
 	}
-	m.redactor.SetSecrets(values)
-	return nil
+	if app, err := m.store.GetGitHubApp(ctx); err == nil {
+		pemValue, err := m.OpenInstance("github_app_pem", "pem", app.PEMEnc)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: decrypt github app pem: %w", err)
+		}
+		values = append(values, string(pemValue))
+		webhookValue, err := m.OpenInstance("github_webhook_secret", "webhook_secret", app.WebhookSecretEnc)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: decrypt github webhook secret: %w", err)
+		}
+		values = append(values, string(webhookValue))
+		if len(app.ClientSecretEnc) > 0 {
+			clientValue, err := m.OpenInstance("github_client_secret", "client_secret", app.ClientSecretEnc)
+			if err != nil {
+				return nil, fmt.Errorf("secrets: decrypt github client secret: %w", err)
+			}
+			values = append(values, string(clientValue))
+		}
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("secrets: load github app during refresh: %w", err)
+	}
+	return values, nil
 }
 
 // RedactedEnv returns the runtime env in KEY=value form after passing values

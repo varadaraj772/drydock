@@ -107,6 +107,7 @@ type Request struct {
 	CommitSHA    string
 	Host         string
 	Env          []string
+	Command      []string
 	RegistryAuth string
 	HealthMode   HealthMode
 	HealthPath   string
@@ -119,6 +120,7 @@ type Engine struct {
 	Proxy   Proxy
 	Pruner  Pruner
 	Logger  *slog.Logger
+	Report  func(context.Context, string, string)
 	Options Options
 
 	lockMu sync.Mutex
@@ -186,8 +188,10 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		}
 	}
 
-	if err := e.transition(ctx, dep, db.DeployQueued); err != nil {
-		return e.fail(ctx, dep, "queue", err)
+	if dep.Status != db.DeployQueued && dep.Status != db.DeployBuilding {
+		if err := e.transition(ctx, dep, db.DeployQueued); err != nil {
+			return e.fail(ctx, dep, "queue", err)
+		}
 	}
 
 	// PULLING
@@ -232,6 +236,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		DeploymentID:  dep.ID,
 		Name:          containerName,
 		Image:         dep.ImageRef,
+		Cmd:           req.Command,
 		Env:           req.Env,
 		NetworkName:   network,
 		ContainerPort: build.ContainerPort,
@@ -401,7 +406,14 @@ func (e *Engine) transition(ctx context.Context, dep *db.Deployment, status stri
 	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
 		return fmt.Errorf("record %s: %w", status, err)
 	}
+	e.report(ctx, dep.ID, status)
 	return nil
+}
+
+func (e *Engine) report(ctx context.Context, deploymentID, status string) {
+	if e.Report != nil {
+		e.Report(context.WithoutCancel(ctx), deploymentID, status)
+	}
 }
 
 // fail cleans up a candidate before any traffic switch and records FAILED.
@@ -419,6 +431,7 @@ func (e *Engine) fail(_ context.Context, dep *db.Deployment, stage string, cause
 	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
 		e.Logger.Error("record failed deployment", "deployment", dep.ID, "err", err)
 	}
+	e.report(ctx, dep.ID, db.DeployFailed)
 	return dep, fmt.Errorf("%w: %s", ErrDeployFailed, reason)
 }
 
@@ -455,6 +468,7 @@ func (e *Engine) rollback(dep *db.Deployment, previous *db.Deployment, host, rea
 	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
 		e.Logger.Error("record rolled back deployment", "deployment", dep.ID, "err", err)
 	}
+	e.report(ctx, dep.ID, db.DeployRolledBack)
 	return dep, fmt.Errorf("%w: %s", ErrRolledBack, reason)
 }
 

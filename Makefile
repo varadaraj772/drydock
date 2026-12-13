@@ -14,11 +14,12 @@ LDFLAGS := -s -w \
 GO := CGO_ENABLED=0 go
 GOFLAGS := -trimpath -buildvcs=false
 
-.PHONY: all build clean test test-race vet fmt tidy web release
+.PHONY: all build clean test test-race test-integration test-docker vet fmt tidy web release
 
 all: build
 
 build:
+	@if [ ! -f web/dist/index.html ] || [ web/index.html -nt web/dist/index.html ] || [ web/package.json -nt web/dist/index.html ] || [ web/vite.config.ts -nt web/dist/index.html ] || [ -n "$$(find web/src -type f -newer web/dist/index.html -print -quit 2>/dev/null)" ]; then $(MAKE) web; fi
 	@mkdir -p $(BIN)
 	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BIN)/drydock ./cmd/drydock
 	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BIN)/drydockd ./cmd/drydockd
@@ -45,15 +46,10 @@ fmt:
 tidy:
 	go mod tidy
 
-# The Vite project arrives in Milestone 3.
 web:
-	@if [ -f web/package.json ]; then \
-		cd web && npm ci && npm run build; \
-	else \
-		echo "web/ is not scaffolded yet (Milestone 3)"; \
-	fi
+	cd web && npm ci && npm run build
 
-release:
+release: web
 	@mkdir -p $(DIST)
 	@for arch in amd64 arm64; do \
 		echo "building linux/$$arch"; \
@@ -62,6 +58,15 @@ release:
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build $(GOFLAGS) \
 			-ldflags="$(LDFLAGS)" -o $(DIST)/drydockd-linux-$$arch ./cmd/drydockd || exit 1; \
 	done
+	@cd $(DIST) && \
+		if command -v sha256sum >/dev/null 2>&1; then \
+			sha256sum drydock-linux-* drydockd-linux-* > checksums.txt; \
+		else \
+			shasum -a 256 drydock-linux-* drydockd-linux-* > checksums.txt; \
+		fi
+
+test-docker:
+	go test -tags=integration ./internal/docker ./internal/deploy -v
 
 clean:
 	rm -rf $(BIN) $(DIST)

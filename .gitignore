@@ -1,21 +1,30 @@
-# Binaries
+# Binaries and release output
 bin/
-dist/
+/dist/
 drydock
 drydockd
 
-# Local state
+# Local state and secrets
 .drydock/
 *.db
 *.db-shm
 *.db-wal
-
-# Frontend
-web/node_modules/
-web/dist/
-web/.vite/
-
-# Tooling
-.DS_Store
+*.key
+*.pem
+setup-token
 .env
+.env.*
+
+# Frontend dependencies and generated build output
+web/node_modules/
+web/.vite/
+web/dist/*
+!web/dist/.gitkeep
+
+# Tooling and test artifacts
+.DS_Store
 *.log
+*.test
+*.out
+coverage.out
+npm-debug.log*
