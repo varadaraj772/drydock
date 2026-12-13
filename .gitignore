@@ -1,0 +1,21 @@
+# Binaries
+bin/
+dist/
+drydock
+drydockd
+
+# Local state
+.drydock/
+*.db
+*.db-shm
+*.db-wal
+
+# Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+
+# Tooling
+.DS_Store
+.env
+*.log

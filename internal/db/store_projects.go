@@ -1,0 +1,266 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// CreateProject inserts a project and its default build configuration in one
+// transaction. Name and slug must be unique.
+func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, ownerID string) (*Project, error) {
+	name = strings.TrimSpace(name)
+	slug = strings.TrimSpace(slug)
+	if name == "" || slug == "" {
+		return nil, errors.New("db: project name and slug are required")
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	now := Now()
+	p := &Project{
+		ID:        NewID("prj"),
+		Name:      name,
+		Slug:      slug,
+		RepoURL:   repoURL,
+		Branch:    branch,
+		OwnerID:   ownerID,
+		CreatedAt: parseOrZero(now),
+		UpdatedAt: parseOrZero(now),
+	}
+	tx, err := d.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("db: begin create project: %w", err)
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx, `INSERT INTO projects
+		(id, name, slug, repo_url, branch, repo_dir, owner_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?)`,
+		p.ID, p.Name, p.Slug, p.RepoURL, p.Branch, nullableString(p.OwnerID), now, now); err != nil {
+		return nil, fmt.Errorf("db: insert project: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO project_build_configs
+		(project_id, updated_at) VALUES (?, ?)`, p.ID, now); err != nil {
+		return nil, fmt.Errorf("db: insert build config: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("db: commit create project: %w", err)
+	}
+	return p, nil
+}
+
+const projectColumns = `id, name, slug, repo_url, branch, repo_dir, COALESCE(owner_id, ''), created_at, updated_at`
+
+// GetProject returns a project by ID.
+func (d *DB) GetProject(ctx context.Context, id string) (*Project, error) {
+	row := d.reader.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects WHERE id = ?`, id)
+	return scanProject(row)
+}
+
+// GetProjectBySlug returns a project by slug.
+func (d *DB) GetProjectBySlug(ctx context.Context, slug string) (*Project, error) {
+	row := d.reader.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects WHERE slug = ?`, slug)
+	return scanProject(row)
+}
+
+// ListProjects returns projects newest first.
+func (d *DB) ListProjects(ctx context.Context) ([]Project, error) {
+	rows, err := d.reader.QueryContext(ctx, `SELECT `+projectColumns+` FROM projects ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("db: list projects: %w", err)
+	}
+	defer rows.Close()
+	var out []Project
+	for rows.Next() {
+		p, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *p)
+	}
+	return out, rows.Err()
+}
+
+// SetProjectRepo updates the repository pointer and branch.
+func (d *DB) SetProjectRepo(ctx context.Context, id, repoURL, branch string) error {
+	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET repo_url = ?, branch = ?, updated_at = ? WHERE id = ?`,
+		repoURL, branch, Now(), id)
+	if err != nil {
+		return fmt.Errorf("db: update project repo: %w", err)
+	}
+	return requireAffected(res, "project", id)
+}
+
+// DeleteProject removes a project and cascades to owned rows.
+func (d *DB) DeleteProject(ctx context.Context, id string) error {
+	res, err := d.writer.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id)
+	if err != nil {
+		return fmt.Errorf("db: delete project: %w", err)
+	}
+	return requireAffected(res, "project", id)
+}
+
+// GetBuildConfig returns build settings for a project.
+func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig, error) {
+	row := d.reader.QueryRowContext(ctx, `SELECT project_id, build_mode, dockerfile_path,
+		install_cmd, build_cmd, start_cmd, output_dir, health_path, container_port,
+		memory_bytes, nano_cpus, updated_at
+		FROM project_build_configs WHERE project_id = ?`, projectID)
+	var b BuildConfig
+	var updated string
+	err := row.Scan(&b.ProjectID, &b.BuildMode, &b.DockerfilePath, &b.InstallCmd, &b.BuildCmd,
+		&b.StartCmd, &b.OutputDir, &b.HealthPath, &b.ContainerPort, &b.MemoryBytes, &b.NanoCPUs, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: build config %s", ErrNotFound, projectID)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("db: get build config: %w", err)
+	}
+	b.UpdatedAt = parseOrZero(updated)
+	return &b, nil
+}
+
+// SaveBuildConfig upserts build settings.
+func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
+	if b.BuildMode == "" {
+		b.BuildMode = BuildModeRemote
+	}
+	if b.DockerfilePath == "" {
+		b.DockerfilePath = "Dockerfile"
+	}
+	if b.HealthPath == "" {
+		b.HealthPath = "/"
+	}
+	if b.ContainerPort == 0 {
+		b.ContainerPort = 3000
+	}
+	if b.MemoryBytes == 0 {
+		b.MemoryBytes = 512 << 20
+	}
+	if b.NanoCPUs == 0 {
+		b.NanoCPUs = 1_000_000_000
+	}
+	_, err := d.writer.ExecContext(ctx, `INSERT INTO project_build_configs
+		(project_id, build_mode, dockerfile_path, install_cmd, build_cmd, start_cmd,
+		 output_dir, health_path, container_port, memory_bytes, nano_cpus, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(project_id) DO UPDATE SET
+		 build_mode=excluded.build_mode, dockerfile_path=excluded.dockerfile_path,
+		 install_cmd=excluded.install_cmd, build_cmd=excluded.build_cmd,
+		 start_cmd=excluded.start_cmd, output_dir=excluded.output_dir,
+		 health_path=excluded.health_path, container_port=excluded.container_port,
+		 memory_bytes=excluded.memory_bytes, nano_cpus=excluded.nano_cpus,
+		 updated_at=excluded.updated_at`,
+		b.ProjectID, b.BuildMode, b.DockerfilePath, b.InstallCmd, b.BuildCmd, b.StartCmd,
+		b.OutputDir, b.HealthPath, b.ContainerPort, b.MemoryBytes, b.NanoCPUs, Now())
+	if err != nil {
+		return fmt.Errorf("db: save build config: %w", err)
+	}
+	return nil
+}
+
+// PutEnvVar upserts an encrypted environment variable. The caller supplies an
+// already sealed value; db never sees plaintext.
+func (d *DB) PutEnvVar(ctx context.Context, projectID, key string, sealed []byte, buildTime bool) error {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return errors.New("db: env var key is required")
+	}
+	if len(sealed) == 0 {
+		return errors.New("db: env var ciphertext is empty")
+	}
+	now := Now()
+	_, err := d.writer.ExecContext(ctx, `INSERT INTO env_vars
+		(id, project_id, key, value_enc, is_build_time, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(project_id, key) DO UPDATE SET
+		 value_enc=excluded.value_enc, is_build_time=excluded.is_build_time,
+		 updated_at=excluded.updated_at`,
+		NewID("env"), projectID, key, sealed, boolInt(buildTime), now, now)
+	if err != nil {
+		return fmt.Errorf("db: put env var: %w", err)
+	}
+	return nil
+}
+
+// ListEnvVars returns sealed env vars for a project.
+func (d *DB) ListEnvVars(ctx context.Context, projectID string) ([]EnvVar, error) {
+	rows, err := d.reader.QueryContext(ctx, `SELECT id, project_id, key, value_enc,
+		is_build_time, created_at, updated_at FROM env_vars WHERE project_id = ? ORDER BY key`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("db: list env vars: %w", err)
+	}
+	defer rows.Close()
+	var out []EnvVar
+	for rows.Next() {
+		var e EnvVar
+		var buildTime int
+		var created, updated string
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.Key, &e.ValueEnc, &buildTime, &created, &updated); err != nil {
+			return nil, fmt.Errorf("db: scan env var: %w", err)
+		}
+		e.IsBuildTime = buildTime != 0
+		e.CreatedAt = parseOrZero(created)
+		e.UpdatedAt = parseOrZero(updated)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// DeleteEnvVar removes a variable by key.
+func (d *DB) DeleteEnvVar(ctx context.Context, projectID, key string) error {
+	res, err := d.writer.ExecContext(ctx, `DELETE FROM env_vars WHERE project_id = ? AND key = ?`, projectID, key)
+	if err != nil {
+		return fmt.Errorf("db: delete env var: %w", err)
+	}
+	return requireAffected(res, "env var", key)
+}
+
+func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
+	var p Project
+	var created, updated string
+	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.Branch, &p.RepoDir, &p.OwnerID, &created, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: project", ErrNotFound)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("db: scan project: %w", err)
+	}
+	p.CreatedAt = parseOrZero(created)
+	p.UpdatedAt = parseOrZero(updated)
+	return &p, nil
+}
+
+func requireAffected(res sql.Result, kind, id string) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("db: affected rows: %w", err)
+	}
+	if n == 0 {
+		return fmt.Errorf("%w: %s %s", ErrNotFound, kind, id)
+	}
+	return nil
+}
+
+func nullableString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func parseOrZero(s string) (t time.Time) {
+	t, _ = ParseTime(s)
+	return t
+}

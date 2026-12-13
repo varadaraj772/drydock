@@ -1,0 +1,194 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+)
+
+// migrations are append-only. PRAGMA user_version stores how many have run.
+// Never edit a shipped migration; add a new one instead.
+var migrations = [][]string{
+	// 1: initial schema
+	{
+		`CREATE TABLE projects (
+			id              TEXT PRIMARY KEY,
+			name            TEXT NOT NULL UNIQUE,
+			slug            TEXT NOT NULL UNIQUE,
+			repo_url        TEXT NOT NULL DEFAULT '',
+			branch          TEXT NOT NULL DEFAULT 'main',
+			repo_dir        TEXT NOT NULL DEFAULT '',
+			owner_id        TEXT,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL
+		)`,
+
+		`CREATE TABLE project_build_configs (
+			project_id      TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+			build_mode      TEXT NOT NULL DEFAULT 'remote',
+			dockerfile_path TEXT NOT NULL DEFAULT 'Dockerfile',
+			install_cmd     TEXT NOT NULL DEFAULT '',
+			build_cmd       TEXT NOT NULL DEFAULT '',
+			start_cmd       TEXT NOT NULL DEFAULT '',
+			output_dir      TEXT NOT NULL DEFAULT '',
+			health_path     TEXT NOT NULL DEFAULT '/',
+			container_port  INTEGER NOT NULL DEFAULT 3000,
+			memory_bytes    INTEGER NOT NULL DEFAULT 536870912,
+			nano_cpus       INTEGER NOT NULL DEFAULT 1000000000,
+			updated_at      TEXT NOT NULL
+		)`,
+
+		`CREATE TABLE env_vars (
+			id              TEXT PRIMARY KEY,
+			project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			key             TEXT NOT NULL,
+			value_enc       BLOB NOT NULL,
+			is_build_time   INTEGER NOT NULL DEFAULT 0,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL,
+			UNIQUE(project_id, key)
+		)`,
+		`CREATE INDEX env_vars_project_idx ON env_vars(project_id)`,
+
+		`CREATE TABLE project_routes (
+			project_id            TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+			host                  TEXT NOT NULL,
+			caddy_id              TEXT NOT NULL,
+			current_deployment_id TEXT,
+			created_at            TEXT NOT NULL,
+			updated_at            TEXT NOT NULL
+		)`,
+
+		`CREATE TABLE secrets (
+			name            TEXT PRIMARY KEY,
+			kind            TEXT NOT NULL,
+			ciphertext      BLOB NOT NULL,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL
+		)`,
+
+		`CREATE TABLE settings (
+			key             TEXT PRIMARY KEY,
+			value           BLOB NOT NULL,
+			updated_at      TEXT NOT NULL
+		)`,
+
+		`CREATE TABLE users (
+			id              TEXT PRIMARY KEY,
+			email           TEXT NOT NULL UNIQUE,
+			name            TEXT NOT NULL DEFAULT '',
+			role            TEXT NOT NULL DEFAULT 'member',
+			github_id       INTEGER,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL
+		)`,
+
+		`CREATE TABLE project_members (
+			project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			role            TEXT NOT NULL DEFAULT 'owner',
+			created_at      TEXT NOT NULL,
+			PRIMARY KEY(project_id, user_id)
+		)`,
+
+		`CREATE TABLE sessions (
+			id              TEXT PRIMARY KEY,
+			user_id         TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+			token_hash      BLOB NOT NULL UNIQUE,
+			expires_at      TEXT NOT NULL,
+			created_at      TEXT NOT NULL
+		)`,
+		`CREATE INDEX sessions_expires_idx ON sessions(expires_at)`,
+
+		`CREATE TABLE deployments (
+			id                    TEXT PRIMARY KEY,
+			project_id            TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			status                TEXT NOT NULL,
+			commit_sha            TEXT NOT NULL DEFAULT '',
+			image_ref             TEXT NOT NULL DEFAULT '',
+			image_id              TEXT NOT NULL DEFAULT '',
+			container_id          TEXT NOT NULL DEFAULT '',
+			host_port             INTEGER NOT NULL DEFAULT 0,
+			previous_deployment_id TEXT,
+			error                 TEXT NOT NULL DEFAULT '',
+			created_at            TEXT NOT NULL,
+			updated_at            TEXT NOT NULL
+		)`,
+		`CREATE INDEX deployments_project_idx ON deployments(project_id, created_at DESC)`,
+
+		`CREATE TABLE deployment_logs (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			deployment_id   TEXT NOT NULL REFERENCES deployments(id) ON DELETE CASCADE,
+			seq             INTEGER NOT NULL,
+			stream          TEXT NOT NULL DEFAULT 'stdout',
+			line            TEXT NOT NULL,
+			created_at      TEXT NOT NULL,
+			UNIQUE(deployment_id, seq)
+		)`,
+		`CREATE INDEX deployment_logs_deployment_idx ON deployment_logs(deployment_id, seq)`,
+
+		`CREATE TABLE images (
+			id              TEXT PRIMARY KEY,
+			project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			image_ref       TEXT NOT NULL,
+			image_id        TEXT NOT NULL DEFAULT '',
+			pinned          INTEGER NOT NULL DEFAULT 0,
+			last_used_at    TEXT,
+			created_at      TEXT NOT NULL,
+			UNIQUE(project_id, image_ref)
+		)`,
+		`CREATE INDEX images_project_idx ON images(project_id, created_at DESC)`,
+
+		`CREATE TABLE github_apps (
+			id                  TEXT PRIMARY KEY,
+			app_id              INTEGER NOT NULL,
+			slug                TEXT NOT NULL DEFAULT '',
+			pem_enc             BLOB NOT NULL,
+			webhook_secret_enc  BLOB NOT NULL,
+			client_id           TEXT NOT NULL DEFAULT '',
+			client_secret_enc   BLOB,
+			created_at          TEXT NOT NULL,
+			updated_at          TEXT NOT NULL
+		)`,
+	},
+}
+
+func migrate(ctx context.Context, conn *sql.DB) error {
+	var current int
+	if err := conn.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
+		return fmt.Errorf("db: read schema version: %w", err)
+	}
+	if current > len(migrations) {
+		return fmt.Errorf("db: schema version %d is newer than this binary supports (%d)", current, len(migrations))
+	}
+	for i := current; i < len(migrations); i++ {
+		tx, err := conn.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("db: begin migration %d: %w", i+1, err)
+		}
+		for _, stmt := range migrations[i] {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("db: migration %d: %w", i+1, err)
+			}
+		}
+		// user_version cannot be parameterised.
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("db: set schema version %d: %w", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("db: commit migration %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// SchemaVersion reports the applied migration count.
+func (d *DB) SchemaVersion(ctx context.Context) (int, error) {
+	var v int
+	if err := d.reader.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&v); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
