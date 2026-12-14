@@ -37,6 +37,15 @@ const (
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
+// defaultLogConfig keeps container stdout/stderr bounded on small hosts.
+var defaultLogConfig = container.LogConfig{
+	Type: "json-file",
+	Config: map[string]string{
+		"max-size": "10m",
+		"max-file": "3",
+	},
+}
+
 // ErrNotFound is returned when a container is absent.
 var ErrNotFound = errors.New("docker: not found")
 
@@ -80,6 +89,15 @@ func (c *Client) Ping(ctx context.Context) error {
 		return fmt.Errorf("docker: ping: %w", err)
 	}
 	return nil
+}
+
+// ServerVersion returns the daemon version and negotiated API version.
+func (c *Client) ServerVersion(ctx context.Context) (string, string, error) {
+	version, err := c.cli.ServerVersion(ctx)
+	if err != nil {
+		return "", "", fmt.Errorf("docker: server version: %w", err)
+	}
+	return version.APIVersion, version.Version, nil
 }
 
 // NetworkName returns the deterministic per-project bridge network name.
@@ -422,6 +440,7 @@ func containerConfigs(spec ContainerSpec) (*container.Config, *container.HostCon
 		},
 		CapDrop:     strslice.StrSlice{"ALL"},
 		SecurityOpt: []string{"no-new-privileges"},
+		LogConfig:   defaultLogConfig,
 		Resources: container.Resources{
 			Memory:     spec.MemoryBytes,
 			MemorySwap: spec.MemoryBytes,

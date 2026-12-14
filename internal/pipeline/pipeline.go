@@ -25,6 +25,9 @@ import (
 // ErrRemoteBuild indicates a remote-mode project must be deployed by CI.
 var ErrRemoteBuild = errors.New("pipeline: project uses remote builds")
 
+// ErrNoPreviousImage indicates there is no stable rollback checkpoint.
+var ErrNoPreviousImage = errors.New("pipeline: no previous healthy image available")
+
 // ImageBuilder is the builder surface used by the pipeline.
 type ImageBuilder interface {
 	Fetch(ctx context.Context, req builder.FetchRequest) error
@@ -223,6 +226,18 @@ func (p *Pipeline) AcceptRemote(ctx context.Context, projectID, commit, imageRef
 	p.writeLog(projectID, dep.ID, "Remote image received: "+imageRef)
 	p.start(func() { p.runDeploy(projectID, dep.ID) })
 	return dep, nil
+}
+
+// RollbackProject deploys the project's last healthy image without a rebuild.
+func (p *Pipeline) RollbackProject(ctx context.Context, projectID string) (*db.Deployment, error) {
+	project, err := p.db.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if project.PreviousHealthyImageRef == "" {
+		return nil, ErrNoPreviousImage
+	}
+	return p.DeployImage(ctx, projectID, project.PreviousHealthyImageRef, project.PreviousHealthyCommit)
 }
 
 // Rollback redeploys an earlier image through the blue/green engine.

@@ -23,6 +23,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/auth"
 	"github.com/varadaraj772/drydock/internal/caddy"
+	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/gc"
@@ -54,6 +55,7 @@ type Options struct {
 	GitHubAPIBase string
 	GitHubWebBase string
 	HTTPClient    *http.Client
+	Config        config.Config
 }
 
 // Server is the HTTP API.
@@ -171,6 +173,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/auth/me", s.protect(s.handleMe))
 
 	mux.Handle("GET /api/system/info", s.protect(s.handleSystemInfo))
+	mux.Handle("GET /api/system/doctor", s.admin(s.handleSystemDoctor))
 	mux.Handle("GET /api/services", s.admin(s.handleListServices))
 	mux.Handle("POST /api/services", s.admin(s.handleCreateService))
 	mux.Handle("GET /api/services/{id}", s.admin(s.handleGetService))
@@ -203,6 +206,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/projects/{id}/deployments", s.protect(s.handleListDeployments))
 	mux.Handle("POST /api/projects/{id}/deployments", s.protect(s.handleTriggerDeployment))
 	mux.Handle("GET /api/projects/{id}/workflow", s.protect(s.handleWorkflow))
+	mux.Handle("POST /api/projects/{id}/rollback", s.protect(s.handleProjectRollback))
 	mux.Handle("GET /api/projects/{id}/services", s.protect(s.handleProjectServices))
 	mux.Handle("POST /api/projects/{id}/services", s.protect(s.handleLinkService))
 	mux.Handle("DELETE /api/projects/{id}/services/{serviceID}", s.protect(s.handleUnlinkService))

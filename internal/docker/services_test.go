@@ -32,6 +32,9 @@ func TestServiceConfigsEnforceLimitsAndVolume(t *testing.T) {
 	if host.RestartPolicy.Name != container.RestartPolicyUnlessStopped {
 		t.Fatalf("restart policy = %q", host.RestartPolicy.Name)
 	}
+	if host.LogConfig.Type != "json-file" || host.LogConfig.Config["max-size"] != "10m" || host.LogConfig.Config["max-file"] != "3" {
+		t.Fatalf("log config = %+v", host.LogConfig)
+	}
 	if host.Memory != spec.MemoryBytes || host.MemorySwap != spec.MemoryBytes ||
 		host.NanoCPUs != spec.NanoCPUs {
 		t.Fatalf("resources = %+v", host.Resources)

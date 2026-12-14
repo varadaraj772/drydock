@@ -45,16 +45,17 @@ type Project struct {
 
 // Build holds non-secret build and runtime overrides.
 type Build struct {
-	Mode           string `toml:"mode"`
-	DockerfilePath string `toml:"dockerfile_path"`
-	InstallCmd     string `toml:"install_cmd"`
-	BuildCmd       string `toml:"build_cmd"`
-	StartCmd       string `toml:"start_cmd"`
-	OutputDir      string `toml:"output_dir"`
-	HealthPath     string `toml:"health_path"`
-	ContainerPort  int    `toml:"container_port"`
-	MemoryBytes    int64  `toml:"memory_bytes"`
-	NanoCPUs       int64  `toml:"nano_cpus"`
+	Mode               string `toml:"mode"`
+	DockerfilePath     string `toml:"dockerfile_path"`
+	InstallCmd         string `toml:"install_cmd"`
+	BuildCmd           string `toml:"build_cmd"`
+	StartCmd           string `toml:"start_cmd"`
+	OutputDir          string `toml:"output_dir"`
+	HealthPath         string `toml:"health_path"`
+	ContainerPort      int    `toml:"container_port"`
+	MemoryBytes        int64  `toml:"memory_bytes"`
+	NanoCPUs           int64  `toml:"nano_cpus"`
+	BuildMemoryLimitMB int64  `toml:"build_memory_limit_mb,omitempty"`
 }
 
 // Route is the public hostname binding.
@@ -94,16 +95,17 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 			InstallationID: p.InstallationID,
 			AutoDeploy:     &autoDeploy,
 			Build: Build{
-				Mode:           cfg.BuildMode,
-				DockerfilePath: cfg.DockerfilePath,
-				InstallCmd:     cfg.InstallCmd,
-				BuildCmd:       cfg.BuildCmd,
-				StartCmd:       cfg.StartCmd,
-				OutputDir:      cfg.OutputDir,
-				HealthPath:     cfg.HealthPath,
-				ContainerPort:  cfg.ContainerPort,
-				MemoryBytes:    cfg.MemoryBytes,
-				NanoCPUs:       cfg.NanoCPUs,
+				Mode:               cfg.BuildMode,
+				DockerfilePath:     cfg.DockerfilePath,
+				InstallCmd:         cfg.InstallCmd,
+				BuildCmd:           cfg.BuildCmd,
+				StartCmd:           cfg.StartCmd,
+				OutputDir:          cfg.OutputDir,
+				HealthPath:         cfg.HealthPath,
+				ContainerPort:      cfg.ContainerPort,
+				MemoryBytes:        cfg.MemoryBytes,
+				NanoCPUs:           cfg.NanoCPUs,
+				BuildMemoryLimitMB: cfg.BuildMemoryLimitMB,
 			},
 		}
 		if route, err := database.GetRoute(ctx, p.ID); err == nil {
@@ -302,17 +304,18 @@ func (r *Restorer) Restore(ctx context.Context, s Snapshot) (Report, error) {
 		report.IDMap[p.ID] = project.ID
 
 		if err := r.DB.SaveBuildConfig(ctx, db.BuildConfig{
-			ProjectID:      project.ID,
-			BuildMode:      p.Build.Mode,
-			DockerfilePath: p.Build.DockerfilePath,
-			InstallCmd:     p.Build.InstallCmd,
-			BuildCmd:       p.Build.BuildCmd,
-			StartCmd:       p.Build.StartCmd,
-			OutputDir:      p.Build.OutputDir,
-			HealthPath:     p.Build.HealthPath,
-			ContainerPort:  p.Build.ContainerPort,
-			MemoryBytes:    p.Build.MemoryBytes,
-			NanoCPUs:       p.Build.NanoCPUs,
+			ProjectID:          project.ID,
+			BuildMode:          p.Build.Mode,
+			DockerfilePath:     p.Build.DockerfilePath,
+			InstallCmd:         p.Build.InstallCmd,
+			BuildCmd:           p.Build.BuildCmd,
+			StartCmd:           p.Build.StartCmd,
+			OutputDir:          p.Build.OutputDir,
+			HealthPath:         p.Build.HealthPath,
+			ContainerPort:      p.Build.ContainerPort,
+			MemoryBytes:        p.Build.MemoryBytes,
+			NanoCPUs:           p.Build.NanoCPUs,
+			BuildMemoryLimitMB: p.Build.BuildMemoryLimitMB,
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("restore build %s: %w", p.Slug, err))
 			continue
@@ -381,7 +384,7 @@ func validate(s Snapshot) error {
 		if p.Build.ContainerPort < 0 || p.Build.ContainerPort > 65535 {
 			return fmt.Errorf("state: project %s has an invalid container port", p.Slug)
 		}
-		if p.Build.MemoryBytes < 0 || p.Build.NanoCPUs < 0 {
+		if p.Build.MemoryBytes < 0 || p.Build.NanoCPUs < 0 || p.Build.BuildMemoryLimitMB < 0 {
 			return fmt.Errorf("state: project %s has negative resource limits", p.Slug)
 		}
 		if p.InstallationID != nil && *p.InstallationID < 0 {

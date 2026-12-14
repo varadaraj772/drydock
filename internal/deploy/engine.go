@@ -5,6 +5,7 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -337,6 +338,12 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 	}
 	if err := e.transition(ctx, dep, db.DeployActive); err != nil {
 		return e.fail(ctx, dep, "activate", err)
+	}
+	if previous != nil && previous.ImageRef != "" {
+		configJSON, _ := json.Marshal(build)
+		if err := e.DB.SetProjectPreviousHealthy(ctx, project.ID, previous.ImageRef, previous.ImageID, previous.CommitSHA, string(configJSON)); err != nil {
+			e.Logger.Warn("record previous healthy checkpoint failed", "project", project.ID, "err", err)
+		}
 	}
 
 	if e.Pruner != nil {

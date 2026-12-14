@@ -100,6 +100,43 @@ func TestDockerfileTier(t *testing.T) {
 	}
 }
 
+func TestBuildMemoryGuard(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runner := &fakeRunner{}
+	b := New(Options{DockerBin: "docker", BuildMemoryBytes: 1024 << 20})
+	b.SetRunner(runner)
+	cfg := testConfig()
+	cfg.BuildMemoryLimitMB = 2048
+	req := BuildRequest{
+		Project: testProject(), Config: cfg, RepoDir: dir,
+		ImageRef: "drydock/demo:abc", Logs: io.Discard,
+	}
+	if _, err := b.Build(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(runner.commands[0].Args, " ")
+	if !strings.Contains(args, "--resource memory=2147483648") {
+		t.Fatalf("project build memory missing: %s", args)
+	}
+	if runner.commands[0].MemoryBytes != 2048<<20 {
+		t.Fatalf("process memory = %d", runner.commands[0].MemoryBytes)
+	}
+
+	cfg.BuildMemoryLimitMB = 0
+	req.Config = cfg
+	runner.commands = nil
+	if _, err := b.Build(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	args = strings.Join(runner.commands[0].Args, " ")
+	if !strings.Contains(args, "--resource memory=1073741824") {
+		t.Fatalf("global build memory fallback missing: %s", args)
+	}
+}
+
 func TestLocalImageRef(t *testing.T) {
 	if got := LocalImageRef("My App", "1234567890abcdef"); got != "drydock/my-app:1234567890abcdef" {
 		t.Fatalf("ref = %q", got)

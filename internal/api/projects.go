@@ -50,16 +50,17 @@ type projectUpsertRequest struct {
 	InstallationID *int64 `json:"installation_id"`
 	AutoDeploy     *bool  `json:"auto_deploy"`
 
-	BuildMode      string `json:"build_mode"`
-	DockerfilePath string `json:"dockerfile_path"`
-	InstallCmd     string `json:"install_cmd"`
-	BuildCmd       string `json:"build_cmd"`
-	StartCmd       string `json:"start_cmd"`
-	OutputDir      string `json:"output_dir"`
-	HealthPath     string `json:"health_path"`
-	ContainerPort  int    `json:"container_port"`
-	MemoryBytes    int64  `json:"memory_bytes"`
-	NanoCPUs       int64  `json:"nano_cpus"`
+	BuildMode          string `json:"build_mode"`
+	DockerfilePath     string `json:"dockerfile_path"`
+	InstallCmd         string `json:"install_cmd"`
+	BuildCmd           string `json:"build_cmd"`
+	StartCmd           string `json:"start_cmd"`
+	OutputDir          string `json:"output_dir"`
+	HealthPath         string `json:"health_path"`
+	ContainerPort      int    `json:"container_port"`
+	MemoryBytes        int64  `json:"memory_bytes"`
+	NanoCPUs           int64  `json:"nano_cpus"`
+	BuildMemoryLimitMB int64  `json:"build_memory_limit_mb"`
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -170,6 +171,9 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 	if req.NanoCPUs < 100_000_000 {
 		return nil, errors.New("nano_cpus must be at least 0.1 CPU")
 	}
+	if req.BuildMemoryLimitMB < 0 {
+		return nil, errors.New("build_memory_limit_mb cannot be negative")
+	}
 	path := req.HealthPath
 	if !strings.HasPrefix(path, "/") && path != "tcp" {
 		if !strings.HasPrefix(path, "tcp://") && !strings.HasPrefix(path, "http") {
@@ -181,6 +185,7 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 		InstallCmd: req.InstallCmd, BuildCmd: req.BuildCmd, StartCmd: req.StartCmd,
 		OutputDir: req.OutputDir, HealthPath: path, ContainerPort: req.ContainerPort,
 		MemoryBytes: req.MemoryBytes, NanoCPUs: req.NanoCPUs,
+		BuildMemoryLimitMB: req.BuildMemoryLimitMB,
 	}, nil
 }
 
@@ -476,6 +481,42 @@ func (s *Server) handleTriggerDeployment(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusConflict, map[string]string{
 				"error": "remote build project: generate the CI workflow, then let GitHub Actions notify Drydock",
 				"code":  "remote_build",
+			})
+			return
+		}
+		s.serverError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"deployment": deploymentDTOFrom(dep)})
+}
+
+func (s *Server) handleProjectRollback(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	project, err := s.db.GetProject(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if project.PreviousHealthyImageRef == "" {
+		writeJSON(w, http.StatusConflict, map[string]string{
+			"error": "no previous healthy image is available for this project",
+			"code":  "no_previous_image",
+		})
+		return
+	}
+	if s.pipeline == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "deployment engine is not configured"})
+		return
+	}
+	dep, err := s.pipeline.RollbackProject(r.Context(), id)
+	if err != nil {
+		if errors.Is(err, pipeline.ErrNoPreviousImage) {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "no previous healthy image is available for this project",
+				"code":  "no_previous_image",
 			})
 			return
 		}

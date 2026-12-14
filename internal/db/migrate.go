@@ -210,6 +210,14 @@ var migrations = [][]string{
 		)`,
 		`CREATE INDEX app_service_links_service_idx ON app_service_links(service_id)`,
 	},
+	// 5: build memory guard and instant rollback checkpoints
+	{
+		`ALTER TABLE project_build_configs ADD COLUMN build_memory_limit_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE projects ADD COLUMN previous_healthy_image_ref TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN previous_healthy_image_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN previous_healthy_commit_sha TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN previous_healthy_config TEXT NOT NULL DEFAULT ''`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

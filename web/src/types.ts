@@ -24,6 +24,7 @@ export interface BuildConfig {
   container_port: number;
   memory_bytes: number;
   nano_cpus: number;
+  build_memory_limit_mb: number;
 }
 
 export interface RouteInfo {
@@ -56,6 +57,9 @@ export interface Project {
   owner_id: string;
   installation_id?: number;
   auto_deploy: boolean;
+  previous_healthy_image_ref?: string;
+  previous_healthy_image_id?: string;
+  previous_healthy_commit_sha?: string;
   build: BuildConfig;
   route?: RouteInfo;
   active_deployment?: Deployment;

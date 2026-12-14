@@ -66,8 +66,8 @@ func TestOpenConfiguresSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -131,7 +131,8 @@ func TestProjectBuildConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.BuildMode != db.BuildModeRemote || cfg.HealthPath != "/" ||
-		cfg.ContainerPort != 3000 || cfg.MemoryBytes != 512<<20 || cfg.NanoCPUs != 1_000_000_000 {
+		cfg.ContainerPort != 3000 || cfg.MemoryBytes != 512<<20 || cfg.NanoCPUs != 1_000_000_000 ||
+		cfg.BuildMemoryLimitMB != 0 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
@@ -186,8 +187,8 @@ func TestOpenIsIdempotentAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 4 {
-		t.Fatalf("version after reopen = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("version after reopen = %d, want 5", version)
 	}
 }
 

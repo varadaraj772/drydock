@@ -57,6 +57,7 @@ type ConfigForm = {
   containerPort: number;
   memoryMB: number;
   cpu: number;
+  buildMemoryMB: number;
 };
 
 type Tab = "deployments" | "logs" | "environment" | "domains" | "build";
@@ -83,6 +84,7 @@ function formFrom(project: Project): ConfigForm {
     containerPort: project.build.container_port || 3000,
     memoryMB: Math.max(1, Math.round((project.build.memory_bytes || 536870912) / (1024 * 1024))),
     cpu: (project.build.nano_cpus || 1000000000) / 1000000000,
+    buildMemoryMB: project.build.build_memory_limit_mb || 0,
   };
 }
 
@@ -243,6 +245,7 @@ export function ProjectPage() {
           container_port: Number(form.containerPort),
           memory_bytes: Math.round(Number(form.memoryMB) * 1024 * 1024),
           nano_cpus: Math.round(Number(form.cpu) * 1_000_000_000),
+          build_memory_limit_mb: Math.round(Number(form.buildMemoryMB)),
         }),
       });
       setProject(data.project);
@@ -264,6 +267,29 @@ export function ProjectPage() {
     try {
       const result = await api<{ deployment: Deployment }>(`/api/deployments/${deployment.id}/rollback`, { method: "POST" });
       setNotice("Rollback queued through the normal blue/green release path.");
+      if (result.deployment?.id) setSelectedDeploymentId(result.deployment.id);
+      setTab("logs");
+      await reload();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function rollbackProject() {
+    if (!project) return;
+    if (!project.previous_healthy_image_ref) {
+      setError("No previous healthy image is available for this project.");
+      return;
+    }
+    if (!window.confirm(`Roll back ${project.name} to its previous healthy image?`)) return;
+    setBusy("rollback-project");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ deployment: Deployment }>(`/api/projects/${project.id}/rollback`, { method: "POST" });
+      setNotice("Rollback queued from the previous healthy image.");
       if (result.deployment?.id) setSelectedDeploymentId(result.deployment.id);
       setTab("logs");
       await reload();
@@ -348,11 +374,6 @@ export function ProjectPage() {
 
   const active = project.active_deployment;
   const selectedDeployment = deployments.find((deployment) => deployment.id === selectedDeploymentId) || deployments[0];
-  const rollbackTarget =
-    deployments.find((deployment) => deployment.image_ref && deployment.status === "SUPERSEDED") ||
-    deployments.find((deployment) => deployment.image_ref && deployment.status === "ROLLED_BACK") ||
-    deployments.find((deployment) => deployment.image_ref && deployment.id !== active?.id);
-
   const saveButton = (
     <Button variant="update" onClick={saveConfig} disabled={busy === "save"}>
       {busy === "save" ? "Saving" : "Save Changes"}
@@ -401,8 +422,9 @@ export function ProjectPage() {
             <Button
               variant="danger"
               icon={<RotateCcw className="size-4" aria-hidden="true" />}
-              onClick={() => rollback(rollbackTarget)}
-              disabled={!rollbackTarget || busy.startsWith("rollback-")}
+              onClick={rollbackProject}
+              disabled={!project.previous_healthy_image_ref || busy === "rollback-project"}
+              title={project.previous_healthy_image_ref ? "Roll back to the previous healthy image" : "No previous healthy image is recorded"}
             >
               Rollback
             </Button>
@@ -758,6 +780,15 @@ export function ProjectPage() {
                       onChange={(event) => setForm({ ...form, outputDir: event.target.value })}
                       className="font-mono"
                       placeholder="dist"
+                    />
+                  </Field>
+                  <Field label="Build memory limit" hint="MB. 0 uses the instance default. MemorySwap is pinned to the same value.">
+                    <TextInput
+                      type="number"
+                      min={0}
+                      value={form.buildMemoryMB}
+                      onChange={(event) => setForm({ ...form, buildMemoryMB: Number(event.target.value) })}
+                      className="tabular-nums"
                     />
                   </Field>
                 </div>

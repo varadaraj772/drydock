@@ -152,9 +152,10 @@ directory on first boot. Persistent volumes are retained on delete unless
 
 ```text
 drydock serve [daemon flags]     Run the daemon
-drydock doctor                   Check the host, key, database and Caddy socket
+drydock doctor [--json]          Check host, Docker, Caddy, key and SQLite diagnostics
 drydock export [flags]           Write drydock.toml and optional encrypted bundle
 drydock restore [flags]          Reconcile drydock.toml into SQLite
+drydock rollback PROJECT         Redeploy the last healthy image without rebuilding
 drydock service <command>        Manage optional database services
 drydock upgrade [flags]          Install a newer GitHub release
 drydock version                  Print build information
@@ -166,6 +167,8 @@ Examples:
 ```sh
 drydock serve --listen 127.0.0.1:8080 --db /var/lib/drydock/drydock.db
 drydock doctor
+drydock doctor --json
+drydock rollback my-app
 drydock export --out /var/lib/drydock/drydock.toml
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
@@ -195,6 +198,7 @@ The daemon reads environment variables. CLI flags override them.
 | `DRYDOCK_GITHUB_API` | `https://api.github.com` | GitHub API base |
 | `DRYDOCK_GITHUB_WEB` | `https://github.com` | GitHub web base |
 | `DRYDOCK_RAILPACK` | `railpack` | Railpack binary |
+| `DRYDOCK_BUILD_MEMORY_MB` | `768` | Default build container memory cap |
 | `BUILDKIT_HOST` | managed local builder | external BuildKit endpoint |
 
 Installer-only variables:

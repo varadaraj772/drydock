@@ -8,7 +8,7 @@ import (
 )
 
 func TestLoadDefaults(t *testing.T) {
-	for _, key := range []string{"DRYDOCK_DATA_DIR", "DRYDOCK_DB", "DRYDOCK_REPOS_DIR", "DRYDOCK_MASTER_KEY", "DRYDOCK_CADDY_ADMIN", "DRYDOCK_LISTEN", "DRYDOCK_TOML"} {
+	for _, key := range []string{"DRYDOCK_DATA_DIR", "DRYDOCK_DB", "DRYDOCK_REPOS_DIR", "DRYDOCK_MASTER_KEY", "DRY_DOCK_MASTER_KEY", "DRYDOCK_CADDY_ADMIN", "DRYDOCK_LISTEN", "DRYDOCK_TOML", "DRYDOCK_BUILD_MEMORY_MB"} {
 		t.Setenv(key, "")
 	}
 	cfg := config.Load()
@@ -23,6 +23,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.ListenAddr != ":8080" {
 		t.Fatalf("ListenAddr = %q", cfg.ListenAddr)
+	}
+	if cfg.BuildMemoryMB != 768 {
+		t.Fatalf("BuildMemoryMB = %d", cfg.BuildMemoryMB)
 	}
 }
 
@@ -43,6 +46,20 @@ func TestEnvironmentOverrides(t *testing.T) {
 	}
 	if cfg.MasterKeyPath != filepath.Join(dir, "master.key") {
 		t.Fatalf("MasterKeyPath = %q", cfg.MasterKeyPath)
+	}
+}
+
+func TestMasterKeyAliasAndBuildMemory(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("DRYDOCK_MASTER_KEY", "")
+	t.Setenv("DRY_DOCK_MASTER_KEY", filepath.Join(dir, "dry.key"))
+	t.Setenv("DRYDOCK_BUILD_MEMORY_MB", "1536")
+	cfg := config.Load()
+	if cfg.MasterKeyPath != filepath.Join(dir, "dry.key") {
+		t.Fatalf("MasterKeyPath = %q", cfg.MasterKeyPath)
+	}
+	if cfg.BuildMemoryMB != 1536 {
+		t.Fatalf("BuildMemoryMB = %d", cfg.BuildMemoryMB)
 	}
 }
 

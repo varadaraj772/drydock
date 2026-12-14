@@ -26,13 +26,14 @@ func (b *Builder) ensureBuildKit(ctx context.Context, projectID string, cfg db.B
 	name := "drydock-" + strings.Trim(slugPattern.ReplaceAllString(strings.ToLower(projectID), "-"), "-")
 	containerName := "buildx_buildkit_" + name + "0"
 	host := "docker-container://" + containerName
+	memory := b.buildMemoryBytes(cfg)
 
 	// Reuse an existing builder so layer and mount caches survive.
 	if err := b.runCLI(ctx, nil, b.opts.DockerBin, "buildx", "inspect", name); err == nil {
-		if cfg.MemoryBytes > 0 {
+		if memory > 0 {
 			if err := b.runCLI(ctx, logs, b.opts.DockerBin,
-				"update", "--memory", fmt.Sprintf("%d", cfg.MemoryBytes),
-				"--memory-swap", fmt.Sprintf("%d", cfg.MemoryBytes),
+				"update", "--memory", fmt.Sprintf("%d", memory),
+				"--memory-swap", fmt.Sprintf("%d", memory),
 				containerName); err != nil {
 				return "", fmt.Errorf("builder: update BuildKit memory limit: %w", err)
 			}
@@ -53,10 +54,10 @@ func (b *Builder) ensureBuildKit(ctx context.Context, projectID string, cfg db.B
 	}
 
 	args := []string{"buildx", "create", "--name", name, "--driver", "docker-container", "--bootstrap"}
-	if cfg.MemoryBytes > 0 {
+	if memory > 0 {
 		args = append(args,
-			"--driver-opt", fmt.Sprintf("memory=%d", cfg.MemoryBytes),
-			"--driver-opt", fmt.Sprintf("memory-swap=%d", cfg.MemoryBytes))
+			"--driver-opt", fmt.Sprintf("memory=%d", memory),
+			"--driver-opt", fmt.Sprintf("memory-swap=%d", memory))
 	}
 	if cfg.NanoCPUs > 0 {
 		quota := cfg.NanoCPUs / 10000

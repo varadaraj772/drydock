@@ -28,13 +28,14 @@ var slugPattern = regexp.MustCompile(`[^a-z0-9_.-]+`)
 
 // Options configures the builder.
 type Options struct {
-	RailpackBin    string
-	DockerBin      string
-	BuildkitHost   string
-	Platform       string
-	ManageBuildKit bool
-	Logger         *slog.Logger
-	HTTPClient     HTTPDoer
+	RailpackBin      string
+	DockerBin        string
+	BuildkitHost     string
+	Platform         string
+	ManageBuildKit   bool
+	BuildMemoryBytes int64
+	Logger           *slog.Logger
+	HTTPClient       HTTPDoer
 }
 
 // HTTPDoer is the subset of http.Client used by source fetching.
@@ -125,8 +126,9 @@ func (b *Builder) buildDockerfile(ctx context.Context, req BuildRequest, dockerf
 	if b.opts.Platform != "" {
 		args = append(args, "--platform", b.opts.Platform)
 	}
-	if req.Config.MemoryBytes > 0 {
-		args = append(args, "--resource", fmt.Sprintf("memory=%d", req.Config.MemoryBytes))
+	memory := b.buildMemoryBytes(req.Config)
+	if memory > 0 {
+		args = append(args, "--resource", fmt.Sprintf("memory=%d", memory))
 	}
 	if req.Config.NanoCPUs > 0 {
 		quota := req.Config.NanoCPUs / 10000
@@ -147,13 +149,23 @@ func (b *Builder) buildDockerfile(ctx context.Context, req BuildRequest, dockerf
 		Dir:         req.RepoDir,
 		Stdout:      req.Logs,
 		Stderr:      req.Logs,
-		MemoryBytes: req.Config.MemoryBytes,
+		MemoryBytes: memory,
 		NanoCPUs:    req.Config.NanoCPUs,
 		Label:       "dockerfile build",
 	})
 }
 
 // RailpackPrepareArgs returns the prepare command arguments.
+func (b *Builder) buildMemoryBytes(cfg db.BuildConfig) int64 {
+	if cfg.BuildMemoryLimitMB > 0 {
+		return cfg.BuildMemoryLimitMB << 20
+	}
+	if b.opts.BuildMemoryBytes > 0 {
+		return b.opts.BuildMemoryBytes
+	}
+	return cfg.MemoryBytes
+}
+
 func (b *Builder) RailpackPrepareArgs(req BuildRequest, planPath, infoPath string) []string {
 	args := []string{"prepare", req.RepoDir, "--plan-out", planPath, "--info-out", infoPath}
 	return append(args, railpackOverrides(req.Config, req.BuildEnv)...)
@@ -196,6 +208,7 @@ func railpackOverrides(cfg db.BuildConfig, buildEnv []string) []string {
 }
 
 func (b *Builder) buildRailpack(ctx context.Context, req BuildRequest) error {
+	memory := b.buildMemoryBytes(req.Config)
 	tmp, err := os.MkdirTemp("", "drydock-railpack-*")
 	if err != nil {
 		return fmt.Errorf("builder: create plan directory: %w", err)
@@ -211,8 +224,8 @@ func (b *Builder) buildRailpack(ctx context.Context, req BuildRequest) error {
 	if buildkitHost != "" {
 		env = append(env, "BUILDKIT_HOST="+buildkitHost)
 	}
-	if req.Config.MemoryBytes > 0 {
-		env = append(env, fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", req.Config.MemoryBytes/(1<<20)/2))
+	if memory > 0 {
+		env = append(env, fmt.Sprintf("NODE_OPTIONS=--max-old-space-size=%d", memory/(1<<20)/2))
 	}
 
 	if err := b.runner.Run(ctx, Command{
@@ -222,7 +235,7 @@ func (b *Builder) buildRailpack(ctx context.Context, req BuildRequest) error {
 		Dir:         req.RepoDir,
 		Stdout:      req.Logs,
 		Stderr:      req.Logs,
-		MemoryBytes: req.Config.MemoryBytes,
+		MemoryBytes: memory,
 		NanoCPUs:    req.Config.NanoCPUs,
 		Label:       "railpack prepare",
 	}); err != nil {
@@ -235,7 +248,7 @@ func (b *Builder) buildRailpack(ctx context.Context, req BuildRequest) error {
 		Dir:         req.RepoDir,
 		Stdout:      req.Logs,
 		Stderr:      req.Logs,
-		MemoryBytes: req.Config.MemoryBytes,
+		MemoryBytes: memory,
 		NanoCPUs:    req.Config.NanoCPUs,
 		Label:       "railpack build",
 	}); err != nil {

@@ -181,6 +181,33 @@ func TestBuildAndDeployInjectsLinkedServiceEnv(t *testing.T) {
 	p.Wait()
 }
 
+func TestRollbackProjectUsesPreviousHealthyImage(t *testing.T) {
+	d, project, old := fixture(t, db.BuildModeRemote)
+	dep := &fakeDeployer{}
+	p := newPipeline(d, &fakeBuilder{}, dep, db.BuildModeRemote)
+	if _, err := p.RollbackProject(context.Background(), project.ID); !errors.Is(err, pipeline.ErrNoPreviousImage) {
+		t.Fatalf("missing previous image error = %v", err)
+	}
+	if err := d.SetProjectPreviousHealthy(context.Background(), project.ID, old.ImageRef, old.ImageID, "abc123", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	created, err := p.RollbackProject(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Wait()
+	if created.ImageRef != old.ImageRef || created.CommitSHA != "abc123" {
+		t.Fatalf("rollback deployment = %+v", created)
+	}
+	stored, err := d.GetDeployment(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ImageRef != old.ImageRef {
+		t.Fatalf("stored image = %q", stored.ImageRef)
+	}
+}
+
 func TestBuildFailureMarksFailed(t *testing.T) {
 	d, project, _ := fixture(t, db.BuildModeLocal)
 	b := &fakeBuilder{buildErr: errors.New("compile failed")}

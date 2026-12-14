@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,14 +11,16 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
-	"time"
 
 	"github.com/varadaraj772/drydock/internal/buildinfo"
 	"github.com/varadaraj772/drydock/internal/caddy"
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/crypto"
 	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/docker"
+	diag "github.com/varadaraj772/drydock/internal/doctor"
 	"github.com/varadaraj772/drydock/internal/secrets"
 	"github.com/varadaraj772/drydock/internal/state"
 )
@@ -39,6 +42,7 @@ Commands:
   doctor     Check the host, master key and Caddy socket
   export     Write drydock.toml topology and optional encrypted secrets
   restore    Reconcile drydock.toml into SQLite
+  rollback   Redeploy the last healthy image without rebuilding
   service    Manage optional database services
   upgrade    Install a newer drydock release
   version    Print build information
@@ -85,6 +89,8 @@ func run(args []string) error {
 		return exportCmd(cfg, rest)
 	case "restore":
 		return restoreCmd(cfg, rest)
+	case "rollback":
+		return rollbackCmd(cfg, rest)
 	case "service":
 		return serviceCmd(cfg, rest)
 	default:
@@ -111,116 +117,54 @@ func serve(args []string) error {
 }
 
 func doctor(cfg config.Config, args []string) error {
-	// Flags are parsed manually to keep the CLI dependency free and strict.
-	for i := 0; i < len(args); i++ {
-		flag := args[i]
-		next := func() (string, error) {
-			if i+1 >= len(args) {
-				return "", fmt.Errorf("flag %s needs a value", flag)
-			}
-			i++
-			return args[i], nil
-		}
-		var err error
-		switch flag {
-		case "--db":
-			cfg.DBPath, err = next()
-		case "--master-key":
-			cfg.MasterKeyPath, err = next()
-		case "--caddy-socket":
-			cfg.CaddySocket, err = next()
-		case "--help", "-h":
-			fmt.Print(usage)
+	fs := flag.NewFlagSet("drydock doctor", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	jsonOut := fs.Bool("json", false, "emit JSON diagnostics")
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.StringVar(&cfg.MasterKeyPath, "master-key", cfg.MasterKeyPath, "AES master key path")
+	fs.StringVar(&cfg.CaddySocket, "caddy-socket", cfg.CaddySocket, "Caddy admin Unix socket")
+	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
 			return nil
-		default:
-			err = fmt.Errorf("unknown flag %q", flag)
 		}
-		if err != nil {
+		return err
+	}
+
+	dockerClient, dockerErr := docker.New()
+	if dockerErr == nil {
+		defer dockerClient.Close()
+	}
+	caddyClient := caddy.New(cfg.CaddySocket)
+	report := diag.Run(context.Background(), diag.Options{
+		Config:  cfg,
+		Docker:  dockerClient,
+		Caddy:   caddyClient,
+		Version: buildinfo.String(),
+	})
+	if dockerErr != nil {
+		report.Checks = append(report.Checks, diag.Check{
+			ID: "docker.client", Label: "Docker client", Status: diag.StatusFail,
+			Critical: true, Message: dockerErr.Error(),
+		})
+		report.CriticalFailures++
+		report.OK = false
+	}
+	if *jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
 			return err
 		}
-	}
-
-	ok := true
-	check := func(label string, err error, critical bool) {
-		if err != nil {
-			mark := "warn"
-			if critical {
-				mark = "FAIL"
-				ok = false
-			}
-			fmt.Printf("  %-5s %s: %v\n", mark, label, err)
-			return
-		}
-		fmt.Printf("  %-5s %s\n", "ok", label)
-	}
-
-	fmt.Println("Drydock doctor")
-	fmt.Printf("  %-5s %s\n", "info", buildinfo.String())
-	fmt.Printf("  %-5s database %s\n", "info", cfg.DBPath)
-	fmt.Printf("  %-5s master key %s\n", "info", cfg.MasterKeyPath)
-
-	// Key checks are non-mutating: doctor never creates production secrets.
-	if info, err := os.Stat(cfg.MasterKeyPath); err != nil {
-		check("master key", fmt.Errorf("missing (drydockd creates it on first start): %w", err), false)
 	} else {
-		if info.Mode().Perm()&0o077 != 0 {
-			check("master key permissions", crypto.ErrKeyPermissions, true)
-		} else if info.Mode().Perm() != 0o600 {
-			check("master key permissions", fmt.Errorf("mode %04o, want 0600", info.Mode().Perm()), false)
-		} else {
-			check("master key permissions", nil, false)
+		fmt.Println("Drydock doctor")
+		for _, check := range report.Checks {
+			fmt.Printf("  %-4s %s: %s\n", strings.ToUpper(check.Status), check.Label, check.Message)
 		}
-		if _, err := crypto.LoadKey(cfg.MasterKeyPath); err != nil {
-			check("master key contents", err, true)
-		} else {
-			check("master key contents", nil, false)
-		}
+		fmt.Printf("\ncritical failures: %d\n", report.CriticalFailures)
 	}
-
-	if info, err := os.Stat(cfg.DBPath); err != nil {
-		check("database file", errors.New("missing (created on first start)"), false)
-	} else if !info.Mode().IsRegular() {
-		check("database file", fmt.Errorf("%s is not a regular file", cfg.DBPath), true)
-	} else {
-		check("database file", nil, false)
-	}
-
-	if info, err := os.Stat(cfg.CaddySocket); err != nil {
-		check("caddy admin socket", fmt.Errorf("missing: %w", err), false)
-	} else if info.Mode()&os.ModeSocket == 0 {
-		check("caddy admin socket", fmt.Errorf("%s is not a socket", cfg.CaddySocket), true)
-	} else {
-		if perm := info.Mode().Perm(); perm&0o007 != 0 {
-			check("caddy socket permissions", fmt.Errorf("mode %04o permits world access, want 0660", perm), false)
-		} else {
-			check("caddy socket permissions", nil, false)
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		err := caddy.New(cfg.CaddySocket).Ping(ctx)
-		cancel()
-		check("caddy admin API", err, false)
-	}
-
-	if info, err := os.Stat("/var/run/docker.sock"); err != nil {
-		check("docker socket", err, false)
-	} else if info.Mode()&os.ModeSocket == 0 {
-		check("docker socket", fmt.Errorf("/var/run/docker.sock is not a socket"), true)
-	} else {
-		check("docker socket", nil, false)
-	}
-
-	if dir := filepath.Dir(cfg.DBPath); dir != "" {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			check("data directory writable", err, true)
-		} else if err := probeWritable(dir); err != nil {
-			check("data directory writable", err, true)
-		} else {
-			check("data directory writable", nil, false)
-		}
-	}
-
-	if !ok {
-		return fmt.Errorf("one or more critical checks failed")
+	if report.CriticalFailures > 0 {
+		return errors.New("one or more critical checks failed")
 	}
 	return nil
 }

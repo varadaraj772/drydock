@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 // Config holds all instance paths. Every value can be overridden with an
@@ -21,6 +22,7 @@ type Config struct {
 	SetupToken     string
 	PublicURL      string
 	RailpackBin    string
+	BuildMemoryMB  int64
 }
 
 // Load returns defaults with environment overrides applied.
@@ -30,7 +32,7 @@ func Load() Config {
 		DataDir:        dataDir,
 		DBPath:         env("DRYDOCK_DB", filepath.Join(dataDir, "drydock.db")),
 		ReposDir:       env("DRYDOCK_REPOS_DIR", filepath.Join(dataDir, "repos")),
-		MasterKeyPath:  env("DRYDOCK_MASTER_KEY", "/etc/drydock/master.key"),
+		MasterKeyPath:  masterKeyPath(),
 		CaddySocket:    env("DRYDOCK_CADDY_ADMIN", "/run/caddy/admin.sock"),
 		ListenAddr:     env("DRYDOCK_LISTEN", ":8080"),
 		TOMLPath:       env("DRYDOCK_TOML", filepath.Join(dataDir, "drydock.toml")),
@@ -38,6 +40,7 @@ func Load() Config {
 		SetupToken:     os.Getenv("DRYDOCK_SETUP_TOKEN"),
 		PublicURL:      os.Getenv("DRYDOCK_PUBLIC_URL"),
 		RailpackBin:    env("DRYDOCK_RAILPACK", "railpack"),
+		BuildMemoryMB:  intEnv("DRYDOCK_BUILD_MEMORY_MB", 768),
 	}
 	return c
 }
@@ -71,4 +74,23 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func masterKeyPath() string {
+	if v := os.Getenv("DRY_DOCK_MASTER_KEY"); v != "" {
+		return v
+	}
+	return env("DRYDOCK_MASTER_KEY", "/etc/drydock/master.key")
+}
+
+func intEnv(key string, fallback int64) int64 {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || parsed < 0 {
+		return fallback
+	}
+	return parsed
 }

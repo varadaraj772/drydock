@@ -254,6 +254,7 @@ func serviceConfigs(spec ServiceSpec) (*container.Config, *container.HostConfig)
 		NetworkMode:   container.NetworkMode(spec.NetworkName),
 		Binds:         binds,
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
+		LogConfig:     defaultLogConfig,
 	}
 	if spec.ContainerPort > 0 {
 		port := nat.Port(fmt.Sprintf("%d/tcp", spec.ContainerPort))

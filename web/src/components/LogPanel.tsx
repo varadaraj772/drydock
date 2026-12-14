@@ -1,7 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Check, Copy, Terminal } from "lucide-react";
+import { ArrowDownToLine, Check, Copy, Search, Terminal } from "lucide-react";
 import type { Deployment, LogEntry } from "../types";
 import { shortCommit } from "../lib/format";
+
+type LevelFilter = "ALL" | "ERROR" | "WARN";
+
+function logLevel(entry: LogEntry): "ERROR" | "WARN" | "INFO" {
+  if (entry.stream === "stderr" || /\b(error|fatal|panic|fail(?:ed)?)\b/i.test(entry.line)) return "ERROR";
+  if (/\bwarn(?:ing)?\b/i.test(entry.line)) return "WARN";
+  return "INFO";
+}
 
 function renderLine(line: string) {
   return line.split(/(\[REDACTED\])/g).map((part, index) =>
@@ -24,6 +32,8 @@ export function LogPanel({ deployment }: { deployment: Deployment }) {
   const [error, setError] = useState("");
   const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [query, setQuery] = useState("");
+  const [level, setLevel] = useState<LevelFilter>("ALL");
   const scrollRef = useRef<HTMLDivElement>(null);
   const seen = useRef(new Set<number>());
 
@@ -54,14 +64,23 @@ export function LogPanel({ deployment }: { deployment: Deployment }) {
     return () => source.close();
   }, [deployment.id]);
 
+  const visibleLogs = logs.filter((entry) => {
+    if (query.trim() && !entry.line.toLowerCase().includes(query.trim().toLowerCase())) return false;
+    const entryLevel = logLevel(entry);
+    if (level === "ERROR") return entryLevel === "ERROR";
+    if (level === "WARN") return entryLevel === "WARN" || entryLevel === "ERROR";
+    return true;
+  });
+  const filterKey = `${level}:${query}`;
+
   useEffect(() => {
     const container = scrollRef.current;
     if (autoScroll && container) container.scrollTop = container.scrollHeight;
-  }, [logs, autoScroll]);
+  }, [logs, autoScroll, filterKey]);
 
   async function copyLogs() {
     try {
-      await navigator.clipboard.writeText(logs.map((entry) => entry.line).join("\n"));
+      await navigator.clipboard.writeText(visibleLogs.map((entry) => entry.line).join("\n"));
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
@@ -109,6 +128,31 @@ export function LogPanel({ deployment }: { deployment: Deployment }) {
         </div>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-800 bg-[#111113] px-3 py-2">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded border border-zinc-800 bg-[#18181B] px-2 sm:max-w-64">
+          <Search className="size-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search logs"
+            className="min-w-0 flex-1 border-0 bg-transparent text-xs text-zinc-200 outline-none placeholder:text-zinc-500"
+          />
+        </label>
+        <select
+          value={level}
+          onChange={(event) => setLevel(event.target.value as LevelFilter)}
+          className="h-7 rounded border border-zinc-800 bg-[#18181B] px-2 text-[10px] font-medium text-zinc-300 outline-none"
+          aria-label="Log level filter"
+        >
+          <option value="ALL">ALL</option>
+          <option value="ERROR">ERROR</option>
+          <option value="WARN">WARN</option>
+        </select>
+        <span className="text-[10px] tabular-nums text-zinc-500">
+          {visibleLogs.length} of {logs.length}
+        </span>
+      </div>
+
       {error ? (
         <div role="alert" className="border-b border-red-500/20 bg-red-500/10 px-3 py-2 text-xs text-red-300">
           {error}
@@ -121,12 +165,16 @@ export function LogPanel({ deployment }: { deployment: Deployment }) {
       ) : null}
 
       <div ref={scrollRef} className="log-scroll h-[calc(100vh-22rem)] min-h-[26rem] overflow-y-auto bg-[#050506] p-4 font-mono text-xs leading-6">
-        {logs.length === 0 ? (
+        {visibleLogs.length === 0 ? (
           <div className="text-zinc-500">
-            {state === "connecting" ? "Connecting to the log stream." : "No log lines yet."}
+            {logs.length === 0
+              ? state === "connecting"
+                ? "Connecting to the log stream."
+                : "No log lines yet."
+              : "No log lines match the current filter."}
           </div>
         ) : (
-          logs.map((entry) => (
+          visibleLogs.map((entry) => (
             <div key={entry.seq} className="grid grid-cols-[3.25rem_1fr] gap-3 py-px">
               <span className="select-none text-right tabular-nums text-zinc-700">{entry.seq}</span>
               <span className={entry.stream === "stderr" ? "whitespace-pre-wrap break-all text-red-300" : "whitespace-pre-wrap break-all text-zinc-300"}>

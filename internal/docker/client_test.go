@@ -53,6 +53,9 @@ func TestContainerConfigsEnforceIsolation(t *testing.T) {
 	if host.NanoCPUs != spec.NanoCPUs {
 		t.Fatalf("nano cpus = %d", host.NanoCPUs)
 	}
+	if host.LogConfig.Type != "json-file" || host.LogConfig.Config["max-size"] != "10m" || host.LogConfig.Config["max-file"] != "3" {
+		t.Fatalf("log config = %+v", host.LogConfig)
+	}
 	if host.NetworkMode != container.NetworkMode(spec.NetworkName) {
 		t.Fatalf("network = %q", host.NetworkMode)
 	}

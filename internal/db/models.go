@@ -60,35 +60,40 @@ type AppServiceLink struct {
 
 // Project is a deployable application.
 type Project struct {
-	ID             string
-	Name           string
-	Slug           string
-	RepoURL        string
-	RepoFullName   string
-	Branch         string
-	RepoDir        string
-	OwnerID        string
-	InstallationID *int64
-	AutoDeploy     bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID                      string
+	Name                    string
+	Slug                    string
+	RepoURL                 string
+	RepoFullName            string
+	Branch                  string
+	RepoDir                 string
+	OwnerID                 string
+	InstallationID          *int64
+	AutoDeploy              bool
+	PreviousHealthyImageRef string
+	PreviousHealthyImageID  string
+	PreviousHealthyCommit   string
+	PreviousHealthyConfig   string
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
 }
 
 // BuildConfig holds per-project build and runtime overrides. Empty override
 // fields mean Railpack auto-detection decides.
 type BuildConfig struct {
-	ProjectID      string
-	BuildMode      string
-	DockerfilePath string
-	InstallCmd     string
-	BuildCmd       string
-	StartCmd       string
-	OutputDir      string
-	HealthPath     string
-	ContainerPort  int
-	MemoryBytes    int64
-	NanoCPUs       int64
-	UpdatedAt      time.Time
+	ProjectID          string
+	BuildMode          string
+	DockerfilePath     string
+	InstallCmd         string
+	BuildCmd           string
+	StartCmd           string
+	OutputDir          string
+	HealthPath         string
+	ContainerPort      int
+	MemoryBytes        int64
+	NanoCPUs           int64
+	BuildMemoryLimitMB int64
+	UpdatedAt          time.Time
 }
 
 // EnvVar is a project environment variable. ValueEnc is the AES-GCM envelope;

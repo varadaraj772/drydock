@@ -62,7 +62,10 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 	return p, nil
 }
 
-const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_dir, COALESCE(owner_id, ''), COALESCE(installation_id, 0), auto_deploy, created_at, updated_at`
+const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_dir,
+	COALESCE(owner_id, ''), COALESCE(installation_id, 0), auto_deploy,
+	previous_healthy_image_ref, previous_healthy_image_id, previous_healthy_commit_sha,
+	previous_healthy_config, created_at, updated_at`
 
 // GetProject returns a project by ID.
 func (d *DB) GetProject(ctx context.Context, id string) (*Project, error) {
@@ -130,6 +133,18 @@ func (d *DB) SetProjectRepo(ctx context.Context, id, repoURL, branch string) err
 	return nil
 }
 
+// SetProjectPreviousHealthy records the last stable rollback checkpoint.
+func (d *DB) SetProjectPreviousHealthy(ctx context.Context, projectID, imageRef, imageID, commit, configJSON string) error {
+	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET
+		previous_healthy_image_ref = ?, previous_healthy_image_id = ?,
+		previous_healthy_commit_sha = ?, previous_healthy_config = ?, updated_at = ?
+		WHERE id = ?`, imageRef, imageID, commit, configJSON, Now(), projectID)
+	if err != nil {
+		return fmt.Errorf("db: set previous healthy image: %w", err)
+	}
+	return requireAffected(res, "project", projectID)
+}
+
 // DeleteProject removes a project and cascades to owned rows.
 func (d *DB) DeleteProject(ctx context.Context, id string) error {
 	res, err := d.writer.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id)
@@ -147,12 +162,13 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig, error) {
 	row := d.reader.QueryRowContext(ctx, `SELECT project_id, build_mode, dockerfile_path,
 		install_cmd, build_cmd, start_cmd, output_dir, health_path, container_port,
-		memory_bytes, nano_cpus, updated_at
+		memory_bytes, nano_cpus, build_memory_limit_mb, updated_at
 		FROM project_build_configs WHERE project_id = ?`, projectID)
 	var b BuildConfig
 	var updated string
 	err := row.Scan(&b.ProjectID, &b.BuildMode, &b.DockerfilePath, &b.InstallCmd, &b.BuildCmd,
-		&b.StartCmd, &b.OutputDir, &b.HealthPath, &b.ContainerPort, &b.MemoryBytes, &b.NanoCPUs, &updated)
+		&b.StartCmd, &b.OutputDir, &b.HealthPath, &b.ContainerPort, &b.MemoryBytes, &b.NanoCPUs,
+		&b.BuildMemoryLimitMB, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: build config %s", ErrNotFound, projectID)
 	}
@@ -185,17 +201,20 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 	}
 	_, err := d.writer.ExecContext(ctx, `INSERT INTO project_build_configs
 		(project_id, build_mode, dockerfile_path, install_cmd, build_cmd, start_cmd,
-		 output_dir, health_path, container_port, memory_bytes, nano_cpus, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 output_dir, health_path, container_port, memory_bytes, nano_cpus,
+		 build_memory_limit_mb, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id) DO UPDATE SET
 		 build_mode=excluded.build_mode, dockerfile_path=excluded.dockerfile_path,
 		 install_cmd=excluded.install_cmd, build_cmd=excluded.build_cmd,
 		 start_cmd=excluded.start_cmd, output_dir=excluded.output_dir,
 		 health_path=excluded.health_path, container_port=excluded.container_port,
 		 memory_bytes=excluded.memory_bytes, nano_cpus=excluded.nano_cpus,
+		 build_memory_limit_mb=excluded.build_memory_limit_mb,
 		 updated_at=excluded.updated_at`,
 		b.ProjectID, b.BuildMode, b.DockerfilePath, b.InstallCmd, b.BuildCmd, b.StartCmd,
-		b.OutputDir, b.HealthPath, b.ContainerPort, b.MemoryBytes, b.NanoCPUs, Now())
+		b.OutputDir, b.HealthPath, b.ContainerPort, b.MemoryBytes, b.NanoCPUs,
+		b.BuildMemoryLimitMB, Now())
 	if err != nil {
 		return fmt.Errorf("db: save build config: %w", err)
 	}
@@ -350,7 +369,9 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var autoDeploy int
 	var created, updated string
 	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.RepoFullName, &p.Branch, &p.RepoDir,
-		&p.OwnerID, &installationID, &autoDeploy, &created, &updated)
+		&p.OwnerID, &installationID, &autoDeploy,
+		&p.PreviousHealthyImageRef, &p.PreviousHealthyImageID, &p.PreviousHealthyCommit,
+		&p.PreviousHealthyConfig, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: project", ErrNotFound)
 	}

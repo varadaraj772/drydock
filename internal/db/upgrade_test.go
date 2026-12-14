@@ -46,8 +46,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 4 {
-		t.Fatalf("schema version = %d, want 4", version)
+	if version != 5 {
+		t.Fatalf("schema version = %d, want 5", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -64,5 +64,11 @@ func TestMigrationsFromV1(t *testing.T) {
 		if err := database.Writer().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Fatalf("missing migration table %s: %v", table, err)
 		}
+	}
+	if _, err := database.Writer().Exec(`SELECT build_memory_limit_mb FROM project_build_configs LIMIT 1`); err != nil {
+		t.Fatalf("missing build memory migration: %v", err)
+	}
+	if _, err := database.Writer().Exec(`SELECT previous_healthy_image_ref FROM projects LIMIT 1`); err != nil {
+		t.Fatalf("missing rollback checkpoint migration: %v", err)
 	}
 }

@@ -1,0 +1,303 @@
+// Package doctor evaluates host and daemon pre-flight checks.
+package doctor
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/varadaraj772/drydock/internal/config"
+	"github.com/varadaraj772/drydock/internal/db"
+)
+
+// Status values used by every check.
+const (
+	StatusOK   = "ok"
+	StatusWarn = "warn"
+	StatusFail = "fail"
+	StatusInfo = "info"
+)
+
+// Check is one diagnostic result.
+type Check struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Status   string `json:"status"`
+	Message  string `json:"message"`
+	Critical bool   `json:"critical"`
+}
+
+// Report is the complete doctor result.
+type Report struct {
+	Version          string    `json:"version"`
+	GeneratedAt      time.Time `json:"generated_at"`
+	Checks           []Check   `json:"checks"`
+	CriticalFailures int       `json:"critical_failures"`
+	OK               bool      `json:"ok"`
+}
+
+type memoryStats struct {
+	Total     uint64
+	Available uint64
+	SwapTotal uint64
+	SwapFree  uint64
+}
+
+// DockerProbe is the Docker surface used by doctor.
+type DockerProbe interface {
+	Ping(context.Context) error
+	ServerVersion(context.Context) (string, string, error)
+}
+
+// CaddyProbe is the Caddy admin surface used by doctor.
+type CaddyProbe interface {
+	Ping(context.Context) error
+}
+
+// Options wires doctor to the current process and optional probes.
+type Options struct {
+	Config       config.Config
+	Docker       DockerProbe
+	Caddy        CaddyProbe
+	DockerSocket string
+	Version      string
+}
+
+// DefaultDockerSocket derives the local Unix socket path from DOCKER_HOST.
+func DefaultDockerSocket() string {
+	host := os.Getenv("DOCKER_HOST")
+	if strings.HasPrefix(host, "unix://") {
+		return strings.TrimPrefix(host, "unix://")
+	}
+	return "/var/run/docker.sock"
+}
+
+// Run evaluates all checks. It never mutates the host.
+func Run(ctx context.Context, opts Options) Report {
+	report := Report{Version: opts.Version, GeneratedAt: time.Now().UTC()}
+	add := func(check Check) {
+		report.Checks = append(report.Checks, check)
+		if check.Critical && check.Status == StatusFail {
+			report.CriticalFailures++
+		}
+	}
+
+	dockerSocket := opts.DockerSocket
+	if dockerSocket == "" {
+		dockerSocket = DefaultDockerSocket()
+	}
+	if os.Getenv("DOCKER_HOST") != "" && !strings.HasPrefix(os.Getenv("DOCKER_HOST"), "unix://") {
+		add(Check{ID: "docker.socket", Label: "Docker socket", Status: StatusInfo,
+			Message: "Docker is configured over TCP; socket permissions are not applicable"})
+	} else {
+		check, _ := socketCheck("docker.socket", "Docker socket", dockerSocket)
+		add(check)
+	}
+	if opts.Docker == nil {
+		add(Check{ID: "docker.daemon", Label: "Docker daemon", Status: StatusFail, Critical: true,
+			Message: "Docker client is not configured"})
+	} else {
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := opts.Docker.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			add(Check{ID: "docker.daemon", Label: "Docker daemon", Status: StatusFail, Critical: true,
+				Message: err.Error()})
+		} else {
+			add(Check{ID: "docker.daemon", Label: "Docker daemon", Status: StatusOK, Message: "reachable"})
+			versionCtx, versionCancel := context.WithTimeout(ctx, 5*time.Second)
+			apiVersion, serverVersion, err := opts.Docker.ServerVersion(versionCtx)
+			versionCancel()
+			if err != nil {
+				add(Check{ID: "docker.version", Label: "Docker API version", Status: StatusWarn, Message: err.Error()})
+			} else {
+				add(Check{ID: "docker.version", Label: "Docker API version", Status: StatusInfo,
+					Message: fmt.Sprintf("server %s, API %s", serverVersion, apiVersion)})
+			}
+		}
+	}
+
+	caddyCheck, _ := socketCheck("caddy.socket", "Caddy admin socket", opts.Config.CaddySocket)
+	add(caddyCheck)
+	if opts.Caddy == nil {
+		add(Check{ID: "caddy.api", Label: "Caddy admin API", Status: StatusFail, Critical: true,
+			Message: "Caddy admin client is not configured"})
+	} else {
+		pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := opts.Caddy.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			add(Check{ID: "caddy.api", Label: "Caddy admin API", Status: StatusFail, Critical: true,
+				Message: err.Error()})
+		} else {
+			add(Check{ID: "caddy.api", Label: "Caddy admin API", Status: StatusOK, Message: "reachable"})
+		}
+	}
+
+	if stats, err := hostMemory(); err != nil {
+		add(Check{ID: "host.memory", Label: "Host memory", Status: StatusWarn, Message: err.Error()})
+	} else {
+		status := StatusOK
+		if stats.Available > 0 && stats.Available < 256<<20 {
+			status = StatusWarn
+		}
+		add(Check{ID: "host.memory", Label: "Host memory", Status: status,
+			Message: fmt.Sprintf("total %s, available %s", formatBytes(stats.Total), formatBytes(stats.Available))})
+		add(Check{ID: "host.swap", Label: "Host swap", Status: StatusInfo,
+			Message: fmt.Sprintf("total %s, free %s", formatBytes(stats.SwapTotal), formatBytes(stats.SwapFree))})
+	}
+
+	add(diskCheck("disk.root", "Root filesystem", "/"))
+	dataDir := opts.Config.DataDir
+	if dataDir == "" {
+		dataDir = filepath.Dir(opts.Config.DBPath)
+	}
+	if info, err := os.Stat(dataDir); err != nil {
+		add(Check{ID: "disk.data", Label: "Data filesystem", Status: StatusWarn,
+			Message: fmt.Sprintf("data directory %s does not exist yet", dataDir)})
+	} else if !info.IsDir() {
+		add(Check{ID: "disk.data", Label: "Data filesystem", Status: StatusFail, Critical: true,
+			Message: fmt.Sprintf("%s is not a directory", dataDir)})
+	} else {
+		add(diskCheck("disk.data", "Data filesystem", dataDir))
+	}
+
+	add(masterKeyCheck(opts.Config.MasterKeyPath))
+
+	dbPath := opts.Config.DBPath
+	if info, err := os.Stat(dbPath); err != nil {
+		if os.IsNotExist(err) {
+			add(Check{ID: "sqlite.file", Label: "SQLite database", Status: StatusWarn,
+				Message: fmt.Sprintf("%s does not exist yet", dbPath)})
+		} else {
+			add(Check{ID: "sqlite.file", Label: "SQLite database", Status: StatusFail, Critical: true, Message: err.Error()})
+		}
+	} else if !info.Mode().IsRegular() {
+		add(Check{ID: "sqlite.file", Label: "SQLite database", Status: StatusFail, Critical: true,
+			Message: fmt.Sprintf("%s is not a regular file", dbPath)})
+	} else if health, err := db.Inspect(ctx, dbPath); err != nil {
+		add(Check{ID: "sqlite.integrity", Label: "SQLite integrity", Status: StatusFail, Critical: true, Message: err.Error()})
+	} else {
+		add(Check{ID: "sqlite.file", Label: "SQLite database", Status: StatusOK, Message: "readable"})
+		walStatus := StatusOK
+		if !strings.EqualFold(health.JournalMode, "wal") {
+			walStatus = StatusWarn
+		}
+		add(Check{ID: "sqlite.wal", Label: "SQLite journal mode", Status: walStatus, Message: health.JournalMode})
+		integrityStatus := StatusOK
+		if !strings.EqualFold(health.Integrity, "ok") {
+			integrityStatus = StatusFail
+		}
+		add(Check{ID: "sqlite.integrity", Label: "SQLite integrity", Status: integrityStatus,
+			Critical: integrityStatus == StatusFail, Message: health.Integrity})
+		add(Check{ID: "sqlite.schema", Label: "SQLite schema", Status: StatusInfo,
+			Message: fmt.Sprintf("version %d", health.SchemaVersion)})
+	}
+
+	if opts.Version != "" {
+		add(Check{ID: "build", Label: "Drydock version", Status: StatusInfo, Message: opts.Version})
+	}
+	report.OK = report.CriticalFailures == 0
+	return report
+}
+
+func socketCheck(id, label, path string) (Check, bool) {
+	check := Check{ID: id, Label: label, Critical: true}
+	if path == "" {
+		check.Status = StatusFail
+		check.Message = "socket path is empty"
+		return check, false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		check.Status = StatusFail
+		check.Message = fmt.Sprintf("%s: %v", path, err)
+		return check, false
+	}
+	if info.Mode()&os.ModeSocket == 0 {
+		check.Status = StatusFail
+		check.Message = fmt.Sprintf("%s is not a Unix socket", path)
+		return check, false
+	}
+	if !pathAccess(path, accessRead|accessWrite) {
+		check.Status = StatusFail
+		check.Message = fmt.Sprintf("%s is not readable and writable", path)
+		return check, false
+	}
+	mode := info.Mode().Perm()
+	if mode&0o007 != 0 {
+		check.Status = StatusWarn
+		check.Message = fmt.Sprintf("%s mode %04o permits world access", path, mode)
+		return check, true
+	}
+	check.Status = StatusOK
+	check.Message = fmt.Sprintf("%s (mode %04o)", path, mode)
+	return check, true
+}
+
+func diskCheck(id, label, path string) Check {
+	free, err := diskFreeBytes(path)
+	if err != nil {
+		return Check{ID: id, Label: label, Status: StatusWarn, Message: err.Error()}
+	}
+	status := StatusOK
+	if free < 2<<30 {
+		status = StatusWarn
+	}
+	return Check{ID: id, Label: label, Status: status,
+		Message: fmt.Sprintf("%s free on %s", formatBytes(free), path)}
+}
+
+func masterKeyCheck(path string) Check {
+	check := Check{ID: "master.key", Label: "Master encryption key", Critical: true}
+	if path == "" {
+		check.Status = StatusFail
+		check.Message = "master key path is empty"
+		return check
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		check.Status = StatusFail
+		check.Message = fmt.Sprintf("%s: %v", path, err)
+		return check
+	}
+	if !info.Mode().IsRegular() {
+		check.Status = StatusFail
+		check.Message = fmt.Sprintf("%s is not a regular file", path)
+		return check
+	}
+	if info.Size() != 32 {
+		check.Status = StatusFail
+		check.Message = fmt.Sprintf("%s is %d bytes, want 32", path, info.Size())
+		return check
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		check.Status = StatusWarn
+		check.Message = fmt.Sprintf("%s mode %04o is broader than 0600", path, info.Mode().Perm())
+		return check
+	}
+	check.Status = StatusOK
+	check.Message = fmt.Sprintf("%s (32 bytes, mode %04o)", path, info.Mode().Perm())
+	return check
+}
+
+func formatBytes(bytes uint64) string {
+	const (
+		kb = 1 << 10
+		mb = 1 << 20
+		gb = 1 << 30
+	)
+	switch {
+	case bytes >= gb:
+		return fmt.Sprintf("%.1f GB", float64(bytes)/gb)
+	case bytes >= mb:
+		return fmt.Sprintf("%.1f MB", float64(bytes)/mb)
+	case bytes >= kb:
+		return fmt.Sprintf("%.1f KB", float64(bytes)/kb)
+	default:
+		return fmt.Sprintf("%d B", bytes)
+	}
+}

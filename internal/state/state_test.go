@@ -54,6 +54,7 @@ func seed(t *testing.T, d *db.DB, manager *secrets.Manager) (*db.Project, *db.Pr
 	cfg.ContainerPort = 8080
 	cfg.MemoryBytes = 768 << 20
 	cfg.NanoCPUs = 1_500_000_000
+	cfg.BuildMemoryLimitMB = 1536
 	if err := d.SaveBuildConfig(ctx, *cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +118,9 @@ func TestSnapshotDeterministicAndSecretFree(t *testing.T) {
 	}
 	if !bytes.Contains(first, []byte(`key = "NEXT_PUBLIC_API"`)) {
 		t.Fatalf("build-time env key metadata missing:\n%s", first)
+	}
+	if !bytes.Contains(first, []byte(`build_memory_limit_mb = 1536`)) {
+		t.Fatalf("build memory limit missing:\n%s", first)
 	}
 }
 

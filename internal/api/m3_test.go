@@ -231,6 +231,41 @@ func TestAuthAndProjectRBAC(t *testing.T) {
 	}
 }
 
+func TestBuildMemoryLimitAPI(t *testing.T) {
+	env := newEnv(t, nil)
+	rec := env.request(t, http.MethodPost, "/api/projects", map[string]any{
+		"name": "Build Memory", "slug": "build-memory", "repo_full_name": "acme/build-memory",
+		"branch": "main", "host": "build.example.com", "build_mode": db.BuildModeLocal,
+		"health_path": "/", "container_port": 3000, "build_memory_limit_mb": 2048,
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create project = %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Project map[string]any `json:"project"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	build := resp.Project["build"].(map[string]any)
+	if build["build_memory_limit_mb"] != float64(2048) {
+		t.Fatalf("build memory response = %+v", build)
+	}
+	cfg, err := env.db.GetBuildConfig(context.Background(), resp.Project["id"].(string))
+	if err != nil || cfg.BuildMemoryLimitMB != 2048 {
+		t.Fatalf("stored build memory = %+v err=%v", cfg, err)
+	}
+}
+
+func TestProjectRollbackWithoutCheckpoint(t *testing.T) {
+	env := newEnv(t, nil)
+	project := env.createProject(t, "acme/rollback", "main", db.BuildModeRemote, "rollback.example.com")
+	rec := env.request(t, http.MethodPost, "/api/projects/"+project["id"].(string)+"/rollback", nil)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no_previous_image") {
+		t.Fatalf("rollback without checkpoint = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestEnvValuesNeverEchoed(t *testing.T) {
 	env := newEnv(t, nil)
 	project := env.createProject(t, "acme/env", "main", db.BuildModeRemote, "env.example.com")

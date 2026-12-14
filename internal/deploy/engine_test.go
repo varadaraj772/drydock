@@ -273,6 +273,10 @@ func TestDeploySuccessSwapsAndDrainsOld(t *testing.T) {
 	if route.CurrentDeploymentID != f.current.ID {
 		t.Fatalf("route deployment = %q", route.CurrentDeploymentID)
 	}
+	project, _ := d.GetProject(context.Background(), f.project.ID)
+	if project.PreviousHealthyImageRef != "old:1" || project.PreviousHealthyImageID != "sha256:old" || project.PreviousHealthyConfig == "" {
+		t.Fatalf("previous healthy checkpoint = %+v", project)
+	}
 	images, _ := d.ListProjectImages(context.Background(), f.project.ID)
 	if len(images) != 1 || images[0].ImageID != "sha256:candidate" {
 		t.Fatalf("image records = %+v", images)

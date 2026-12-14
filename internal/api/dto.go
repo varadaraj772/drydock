@@ -22,16 +22,17 @@ func userDTO(u *db.User) userDTOType {
 }
 
 type buildDTO struct {
-	Mode           string `json:"mode"`
-	DockerfilePath string `json:"dockerfile_path"`
-	InstallCmd     string `json:"install_cmd"`
-	BuildCmd       string `json:"build_cmd"`
-	StartCmd       string `json:"start_cmd"`
-	OutputDir      string `json:"output_dir"`
-	HealthPath     string `json:"health_path"`
-	ContainerPort  int    `json:"container_port"`
-	MemoryBytes    int64  `json:"memory_bytes"`
-	NanoCPUs       int64  `json:"nano_cpus"`
+	Mode               string `json:"mode"`
+	DockerfilePath     string `json:"dockerfile_path"`
+	InstallCmd         string `json:"install_cmd"`
+	BuildCmd           string `json:"build_cmd"`
+	StartCmd           string `json:"start_cmd"`
+	OutputDir          string `json:"output_dir"`
+	HealthPath         string `json:"health_path"`
+	ContainerPort      int    `json:"container_port"`
+	MemoryBytes        int64  `json:"memory_bytes"`
+	NanoCPUs           int64  `json:"nano_cpus"`
+	BuildMemoryLimitMB int64  `json:"build_memory_limit_mb"`
 }
 
 func buildDTOFrom(b *db.BuildConfig) buildDTO {
@@ -43,6 +44,7 @@ func buildDTOFrom(b *db.BuildConfig) buildDTO {
 		BuildCmd: b.BuildCmd, StartCmd: b.StartCmd, OutputDir: b.OutputDir,
 		HealthPath: b.HealthPath, ContainerPort: b.ContainerPort,
 		MemoryBytes: b.MemoryBytes, NanoCPUs: b.NanoCPUs,
+		BuildMemoryLimitMB: b.BuildMemoryLimitMB,
 	}
 }
 
@@ -86,27 +88,34 @@ func deploymentDTOFrom(d *db.Deployment) deploymentDTO {
 }
 
 type projectDTO struct {
-	ID             string         `json:"id"`
-	Name           string         `json:"name"`
-	Slug           string         `json:"slug"`
-	RepoURL        string         `json:"repo_url"`
-	RepoFullName   string         `json:"repo_full_name"`
-	Branch         string         `json:"branch"`
-	OwnerID        string         `json:"owner_id"`
-	InstallationID *int64         `json:"installation_id,omitempty"`
-	AutoDeploy     bool           `json:"auto_deploy"`
-	Build          buildDTO       `json:"build"`
-	Route          *routeDTO      `json:"route,omitempty"`
-	Active         *deploymentDTO `json:"active_deployment,omitempty"`
-	CreatedAt      time.Time      `json:"created_at"`
-	UpdatedAt      time.Time      `json:"updated_at"`
+	ID                       string         `json:"id"`
+	Name                     string         `json:"name"`
+	Slug                     string         `json:"slug"`
+	RepoURL                  string         `json:"repo_url"`
+	RepoFullName             string         `json:"repo_full_name"`
+	Branch                   string         `json:"branch"`
+	OwnerID                  string         `json:"owner_id"`
+	InstallationID           *int64         `json:"installation_id,omitempty"`
+	AutoDeploy               bool           `json:"auto_deploy"`
+	PreviousHealthyImageRef  string         `json:"previous_healthy_image_ref,omitempty"`
+	PreviousHealthyImageID   string         `json:"previous_healthy_image_id,omitempty"`
+	PreviousHealthyCommitSHA string         `json:"previous_healthy_commit_sha,omitempty"`
+	Build                    buildDTO       `json:"build"`
+	Route                    *routeDTO      `json:"route,omitempty"`
+	Active                   *deploymentDTO `json:"active_deployment,omitempty"`
+	CreatedAt                time.Time      `json:"created_at"`
+	UpdatedAt                time.Time      `json:"updated_at"`
 }
 
 func projectDTOFrom(p *db.Project, build *db.BuildConfig, route *db.Route, active *db.Deployment) projectDTO {
 	dto := projectDTO{
 		ID: p.ID, Name: p.Name, Slug: p.Slug, RepoURL: p.RepoURL, RepoFullName: p.RepoFullName,
 		Branch: p.Branch, OwnerID: p.OwnerID, InstallationID: p.InstallationID,
-		AutoDeploy: p.AutoDeploy, Build: buildDTOFrom(build), Route: routeDTOFrom(route),
+		AutoDeploy:               p.AutoDeploy,
+		PreviousHealthyImageRef:  p.PreviousHealthyImageRef,
+		PreviousHealthyImageID:   p.PreviousHealthyImageID,
+		PreviousHealthyCommitSHA: p.PreviousHealthyCommit,
+		Build:                    buildDTOFrom(build), Route: routeDTOFrom(route),
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 	if active != nil {
