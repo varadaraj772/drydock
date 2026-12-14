@@ -60,6 +60,11 @@ func TestRedisAndMongoCommands(t *testing.T) {
 	if addons.StopTimeout(db.ServiceMongoDB) != 60*time.Second {
 		t.Fatal("mongo stop timeout is not 60s")
 	}
+	mongoSvc := &db.Service{ID: "svc_mongo", Name: "mongo", Engine: db.ServiceMongoDB, Image: "mongo:8", VolumeName: "drydock_svc_mongo_data"}
+	mongoSpec := addons.ServiceSpec(mongoSvc, "secret", "drydock-internal")
+	if mongoSpec.ConfigVolumeName != "drydock_svc_mongo_configdb" || mongoSpec.ConfigVolumeTarget != "/data/configdb" {
+		t.Fatalf("mongo config volume = %+v", mongoSpec)
+	}
 }
 
 func TestAppEnvAndServiceSpec(t *testing.T) {

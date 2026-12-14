@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/varadaraj772/drydock/internal/addons"
@@ -180,13 +181,14 @@ func serviceUpdate(cfg config.Config, args []string) error {
 	cpus := fs.Float64("cpus", 0, "CPU core cap")
 	pids := fs.Int64("pids", 0, "PID cap")
 	expose := fs.Bool("expose-port", false, "publish on 127.0.0.1")
-	if err := fs.Parse(args); err != nil {
+	positional, err := parseServiceArgs(fs, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(positional) != 1 {
 		return errors.New("usage: drydock service update NAME|ID [flags]")
 	}
 	manager, cleanup, err := openServiceManager(cfg)
@@ -196,7 +198,7 @@ func serviceUpdate(cfg config.Config, args []string) error {
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	service, err := manager.Get(ctx, fs.Arg(0))
+	service, err := manager.Get(ctx, positional[0])
 	if err != nil {
 		return err
 	}
@@ -236,6 +238,36 @@ func serviceUpdate(cfg config.Config, args []string) error {
 	return nil
 }
 
+func parseServiceArgs(fs *flag.FlagSet, args []string) ([]string, error) {
+	var flagArgs, positional []string
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-") && arg != "-" {
+			flagArgs = append(flagArgs, arg)
+			if strings.Contains(arg, "=") {
+				continue
+			}
+			name := strings.TrimLeft(arg, "-")
+			f := fs.Lookup(name)
+			if f == nil {
+				continue
+			}
+			if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+				if i+1 < len(args) {
+					i++
+					flagArgs = append(flagArgs, args[i])
+				}
+			}
+		} else {
+			positional = append(positional, arg)
+		}
+	}
+	if err := fs.Parse(flagArgs); err != nil {
+		return nil, err
+	}
+	return positional, nil
+}
+
 func serviceAction(cfg config.Config, action string, args []string) error {
 	fs := flag.NewFlagSet("drydock service "+action, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
@@ -243,13 +275,14 @@ func serviceAction(cfg config.Config, action string, args []string) error {
 	in := fs.String("in", "", "restore source")
 	deleteVolume := fs.Bool("delete-volume", false, "remove the persistent volume")
 	force := fs.Bool("force", false, "confirm persistent volume removal")
-	if err := fs.Parse(args); err != nil {
+	positional, err := parseServiceArgs(fs, args)
+	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
-	if fs.NArg() != 1 {
+	if len(positional) != 1 {
 		return fmt.Errorf("usage: drydock service %s NAME|ID", action)
 	}
 	manager, cleanup, err := openServiceManager(cfg)
@@ -259,7 +292,7 @@ func serviceAction(cfg config.Config, action string, args []string) error {
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	service, err := manager.Get(ctx, fs.Arg(0))
+	service, err := manager.Get(ctx, positional[0])
 	if err != nil {
 		return err
 	}

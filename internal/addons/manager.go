@@ -272,6 +272,11 @@ func (m *Manager) Start(ctx context.Context, service *db.Service) error {
 	if err := m.Runtime.EnsureVolume(ctx, service.VolumeName, map[string]string{"drydock.service": service.ID}); err != nil {
 		return err
 	}
+	if service.Engine == db.ServiceMongoDB {
+		if err := m.Runtime.EnsureVolume(ctx, ConfigVolumeName(service.ID), map[string]string{"drydock.service": service.ID}); err != nil {
+			return err
+		}
+	}
 	info, err := m.Runtime.Inspect(ctx, ContainerName(service.Name))
 	if err == nil {
 		if info.Running {
@@ -321,6 +326,11 @@ func (m *Manager) Delete(ctx context.Context, service *db.Service, deleteVolume 
 	if deleteVolume {
 		if err := m.Runtime.RemoveVolume(ctx, service.VolumeName); err != nil {
 			return err
+		}
+		if service.Engine == db.ServiceMongoDB {
+			if err := m.Runtime.RemoveVolume(ctx, ConfigVolumeName(service.ID)); err != nil {
+				return err
+			}
 		}
 	}
 	if err := m.DB.DeleteService(ctx, service.ID); err != nil {

@@ -2,6 +2,7 @@ package db_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/varadaraj772/drydock/internal/db"
@@ -24,7 +25,7 @@ func TestServiceLinksAndCascade(t *testing.T) {
 	if service.ID == "" || service.VolumeName == "" {
 		t.Fatalf("service defaults = %+v", service)
 	}
-	if service.VolumeName != "drydock_svc_"+service.ID+"_data" {
+	if service.VolumeName != "drydock_svc_"+strings.TrimPrefix(service.ID, "svc_")+"_data" {
 		t.Fatalf("volume = %q", service.VolumeName)
 	}
 	got, err := d.GetServiceByName(ctx, "cache")

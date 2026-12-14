@@ -28,7 +28,7 @@ func (d *DB) CreateService(ctx context.Context, s *Service) error {
 		s.ID = NewID("svc")
 	}
 	if s.VolumeName == "" {
-		s.VolumeName = "drydock_svc_" + s.ID + "_data"
+		s.VolumeName = "drydock_svc_" + strings.TrimPrefix(s.ID, "svc_") + "_data"
 	}
 	now := Now()
 	s.CreatedAt = parseOrZero(now)

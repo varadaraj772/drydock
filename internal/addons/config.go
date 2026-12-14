@@ -78,8 +78,17 @@ func Hostname(name string) string { return "drydock-svc-" + name }
 // ContainerName is the deterministic Docker container name.
 func ContainerName(name string) string { return "drydock-svc-" + name }
 
-// VolumeName is the persistent volume name for a service.
-func VolumeName(serviceID string) string { return "drydock_svc_" + serviceID + "_data" }
+// VolumeName is the persistent data volume name for a service.
+func VolumeName(serviceID string) string {
+	id := strings.TrimPrefix(serviceID, "svc_")
+	return "drydock_svc_" + id + "_data"
+}
+
+// ConfigVolumeName is the persistent engine config volume (MongoDB).
+func ConfigVolumeName(serviceID string) string {
+	id := strings.TrimPrefix(serviceID, "svc_")
+	return "drydock_svc_" + id + "_configdb"
+}
 
 // DataPath returns the engine-specific persistent mount path. Postgres 18+
 // stores its cluster directly under /var/lib/postgresql; older releases use the
@@ -194,7 +203,7 @@ func AppEnv(s *db.Service, password string, canonical bool) []string {
 	var out []string
 	add := func(keys ...string) { out = append(out, keys...) }
 	scoped := func(key, value string) {
-		add(prefix+"_"+key+"="+value)
+		add(prefix + "_" + key + "=" + value)
 	}
 	scoped("HOST", host)
 	scoped("PORT", strconv.Itoa(port))
@@ -270,7 +279,7 @@ func AppEnv(s *db.Service, password string, canonical bool) []string {
 func ServiceSpec(s *db.Service, password, network string) docker.ServiceSpec {
 	memoryBytes := s.MemoryLimitMB << 20
 	nano := int64(math.Round(s.CPUCores * 1_000_000_000))
-	return docker.ServiceSpec{
+	spec := docker.ServiceSpec{
 		ServiceID:     s.ID,
 		Name:          ContainerName(s.Name),
 		Image:         s.Image,
@@ -287,6 +296,11 @@ func ServiceSpec(s *db.Service, password, network string) docker.ServiceSpec {
 		PidsLimit:     s.PidsLimit,
 		StopTimeout:   StopTimeout(s.Engine),
 	}
+	if s.Engine == db.ServiceMongoDB {
+		spec.ConfigVolumeName = ConfigVolumeName(s.ID)
+		spec.ConfigVolumeTarget = "/data/configdb"
+	}
+	return spec
 }
 
 // BackupCommand returns the command and environment for a logical backup.
@@ -297,9 +311,9 @@ func BackupCommand(s *db.Service, password string) ([]string, []string) {
 			[]string{"PGPASSWORD=" + password}
 	case db.ServiceMongoDB:
 		return []string{
-				"mongodump", "--username", s.Username, "--password", password,
-				"--authenticationDatabase", "admin", "--archive", "--gzip",
-			}, nil
+			"mongodump", "--username", s.Username, "--password", password,
+			"--authenticationDatabase", "admin", "--archive", "--gzip",
+		}, nil
 	default:
 		return nil, nil
 	}
@@ -310,14 +324,14 @@ func RestoreCommand(s *db.Service, password string) ([]string, []string) {
 	switch s.Engine {
 	case db.ServicePostgres:
 		return []string{
-				"pg_restore", "-U", s.Username, "-d", s.DatabaseName,
-				"--clean", "--if-exists", "--no-owner",
-			}, []string{"PGPASSWORD=" + password}
+			"pg_restore", "-U", s.Username, "-d", s.DatabaseName,
+			"--clean", "--if-exists", "--no-owner",
+		}, []string{"PGPASSWORD=" + password}
 	case db.ServiceMongoDB:
 		return []string{
-				"mongorestore", "--username", s.Username, "--password", password,
-				"--authenticationDatabase", "admin", "--archive", "--gzip",
-			}, nil
+			"mongorestore", "--username", s.Username, "--password", password,
+			"--authenticationDatabase", "admin", "--archive", "--gzip",
+		}, nil
 	default:
 		return nil, nil
 	}

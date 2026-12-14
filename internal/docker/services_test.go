@@ -45,6 +45,21 @@ func TestServiceConfigsEnforceLimitsAndVolume(t *testing.T) {
 	}
 }
 
+func TestServiceConfigsMongoConfigVolume(t *testing.T) {
+	_, host := serviceConfigs(ServiceSpec{
+		ServiceID: "svc_1", Name: "drydock-svc-mongo", Image: "mongo:8",
+		NetworkName: "drydock-internal", VolumeName: "drydock_svc_1_data",
+		VolumeTarget: "/data/db", ConfigVolumeName: "drydock_svc_1_configdb",
+		ConfigVolumeTarget: "/data/configdb", ContainerPort: 27017,
+	})
+	if len(host.Binds) != 2 {
+		t.Fatalf("mongo binds = %v", host.Binds)
+	}
+	if host.Binds[0] != "drydock_svc_1_data:/data/db" || host.Binds[1] != "drydock_svc_1_configdb:/data/configdb" {
+		t.Fatalf("mongo binds = %v", host.Binds)
+	}
+}
+
 func TestServiceConfigsNoPortByDefault(t *testing.T) {
 	_, host := serviceConfigs(ServiceSpec{
 		ServiceID: "svc_1", Name: "drydock-svc-db", Image: "redis:8-alpine",

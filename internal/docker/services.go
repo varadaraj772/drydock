@@ -76,21 +76,23 @@ func (c *Client) RemoveVolume(ctx context.Context, name string) error {
 
 // ServiceSpec describes a long-lived database add-on container.
 type ServiceSpec struct {
-	ServiceID     string
-	Name          string
-	Image         string
-	Env           []string
-	Cmd           []string
-	Labels        map[string]string
-	NetworkName   string
-	VolumeName    string
-	VolumeTarget  string
-	ContainerPort int
-	ExposePort    bool
-	MemoryBytes   int64
-	NanoCPUs      int64
-	PidsLimit     int64
-	StopTimeout   time.Duration
+	ServiceID          string
+	Name               string
+	Image              string
+	Env                []string
+	Cmd                []string
+	Labels             map[string]string
+	NetworkName        string
+	VolumeName         string
+	VolumeTarget       string
+	ConfigVolumeName   string
+	ConfigVolumeTarget string
+	ContainerPort      int
+	ExposePort         bool
+	MemoryBytes        int64
+	NanoCPUs           int64
+	PidsLimit          int64
+	StopTimeout        time.Duration
 }
 
 func (s ServiceSpec) validate() error {
@@ -244,9 +246,13 @@ func serviceConfigs(spec ServiceSpec) (*container.Config, *container.HostConfig)
 		Labels:      labels,
 		StopTimeout: &stopSeconds,
 	}
+	binds := []string{spec.VolumeName + ":" + spec.VolumeTarget}
+	if spec.ConfigVolumeName != "" && spec.ConfigVolumeTarget != "" {
+		binds = append(binds, spec.ConfigVolumeName+":"+spec.ConfigVolumeTarget)
+	}
 	host := &container.HostConfig{
 		NetworkMode:   container.NetworkMode(spec.NetworkName),
-		Binds:         []string{spec.VolumeName + ":" + spec.VolumeTarget},
+		Binds:         binds,
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 	}
 	if spec.ContainerPort > 0 {
