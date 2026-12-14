@@ -106,8 +106,36 @@ type Pipeline struct {
 	root     context.Context
 
 	lockMu sync.Mutex
-	locks  map[string]*sync.Mutex
+	locks  map[string]*projectGate
 	wg     sync.WaitGroup
+}
+
+// projectGate serialises builds and deploys for one project. Waiting is
+// context-aware so shutdown can cancel queued work.
+type projectGate struct {
+	token chan struct{}
+}
+
+func newProjectGate() *projectGate {
+	gate := &projectGate{token: make(chan struct{}, 1)}
+	gate.token <- struct{}{}
+	return gate
+}
+
+func (g *projectGate) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-g.token:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g *projectGate) release() {
+	g.token <- struct{}{}
 }
 
 // New builds a pipeline.
@@ -125,7 +153,7 @@ func New(opts Options) *Pipeline {
 		db: opts.DB, secrets: opts.Secrets, builder: opts.Builder, deployer: opts.Deployer,
 		tokens: opts.Tokens, services: opts.Services, registry: opts.Registry, notifier: opts.Notifier,
 		hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
-		root: opts.RootCtx, locks: make(map[string]*sync.Mutex),
+		root: opts.RootCtx, locks: make(map[string]*projectGate),
 	}
 }
 
@@ -307,7 +335,13 @@ func (p *Pipeline) Rollback(ctx context.Context, target *db.Deployment) (*db.Dep
 }
 
 func (p *Pipeline) runBuild(projectID, deploymentID string) {
-	unlock := p.lock(projectID)
+	// Serialise only this project's build and deploy work. The gate is
+	// context-aware and never holds a database transaction or global mutex.
+	unlock, err := p.lock(p.root, projectID)
+	if err != nil {
+		p.log.Warn("build lock canceled", "project", projectID, "deployment", deploymentID, "err", err)
+		return
+	}
 	defer unlock()
 	ctx, cancel := context.WithTimeout(p.root, 2*time.Hour)
 	defer cancel()
@@ -367,7 +401,11 @@ func (p *Pipeline) runBuild(projectID, deploymentID string) {
 }
 
 func (p *Pipeline) runDeploy(projectID, deploymentID string) {
-	unlock := p.lock(projectID)
+	unlock, err := p.lock(p.root, projectID)
+	if err != nil {
+		p.log.Warn("deploy lock canceled", "project", projectID, "deployment", deploymentID, "err", err)
+		return
+	}
 	defer unlock()
 	p.runDeployLocked(projectID, deploymentID)
 }
@@ -430,7 +468,7 @@ func (p *Pipeline) emitDeploymentEvent(projectID, deploymentID string) {
 	if p.notifier == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(p.root, 5*time.Second)
 	defer cancel()
 	dep, err := p.db.GetDeployment(ctx, deploymentID)
 	if err != nil {
@@ -533,7 +571,7 @@ func (p *Pipeline) sourceToken(ctx context.Context, project *db.Project) string 
 }
 
 func (p *Pipeline) failBuild(deploymentID string, cause error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(p.root, 10*time.Second)
 	defer cancel()
 	if dep, err := p.db.GetDeployment(ctx, deploymentID); err == nil {
 		dep.Status = db.DeployFailed
@@ -567,7 +605,10 @@ func (p *Pipeline) writeLog(projectID, deploymentID, line string) {
 	if r := p.secrets.Redactor(); r != nil {
 		line = r.RedactString(line)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if len(line) > logstream.MaxLineBytes {
+		line = line[:logstream.MaxLineBytes] + " [truncated]"
+	}
+	ctx, cancel := context.WithTimeout(p.root, 5*time.Second)
 	defer cancel()
 	entry, err := p.db.AppendLog(ctx, deploymentID, "stdout", line)
 	if err != nil {
@@ -603,16 +644,18 @@ func (p *Pipeline) start(fn func()) {
 	}()
 }
 
-func (p *Pipeline) lock(projectID string) func() {
+func (p *Pipeline) lock(ctx context.Context, projectID string) (func(), error) {
 	p.lockMu.Lock()
-	mu := p.locks[projectID]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		p.locks[projectID] = mu
+	gate := p.locks[projectID]
+	if gate == nil {
+		gate = newProjectGate()
+		p.locks[projectID] = gate
 	}
 	p.lockMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	if err := gate.acquire(ctx); err != nil {
+		return nil, err
+	}
+	return gate.release, nil
 }
 
 // Ensure compile-time compatibility.

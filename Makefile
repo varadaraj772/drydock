@@ -20,6 +20,9 @@ all: build
 
 build:
 	@if [ ! -f web/dist/index.html ] || [ web/index.html -nt web/dist/index.html ] || [ web/package.json -nt web/dist/index.html ] || [ web/vite.config.ts -nt web/dist/index.html ] || [ -n "$$(find web/src -type f -newer web/dist/index.html -print -quit 2>/dev/null)" ]; then $(MAKE) web; fi
+	@if [ -d web/dist ] && find web/dist -name '*.map' -print -quit | grep -q .; then \
+		echo "error: source maps found in web/dist"; exit 1; \
+	fi
 	@mkdir -p $(BIN)
 	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BIN)/drydock ./cmd/drydock
 	$(GO) build $(GOFLAGS) -ldflags="$(LDFLAGS)" -o $(BIN)/drydockd ./cmd/drydockd
@@ -48,6 +51,9 @@ tidy:
 
 web:
 	cd web && npm ci && npm run build
+	@if find web/dist -name '*.map' -print -quit | grep -q .; then \
+		echo "error: source maps found in web/dist"; exit 1; \
+	fi
 
 release: web
 	@mkdir -p $(DIST)

@@ -27,6 +27,12 @@ import (
 // ProtocolVersion is the MCP revision implemented here.
 const ProtocolVersion = "2024-11-05"
 
+const (
+	defaultLogLines = 200
+	maxLogLines     = 500
+	maxLogLineBytes = 4096
+)
+
 // Deps wires the MCP server to the daemon's components.
 type Deps struct {
 	DB       *db.DB
@@ -206,7 +212,7 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (callResult,
 }
 
 func (s *Server) encode(value any) (string, error) {
-	data, err := json.MarshalIndent(value, "", "  ")
+	data, err := json.Marshal(value)
 	if err != nil {
 		return "", fmt.Errorf("encode result: %w", err)
 	}
@@ -341,23 +347,36 @@ func (s *Server) getDeploymentLogs(ctx context.Context, raw json.RawMessage) (an
 		return nil, errors.New("deployment does not belong to project")
 	}
 	limit := args.Limit
-	if limit <= 0 || limit > 2000 {
-		limit = 500
+	if limit <= 0 {
+		limit = defaultLogLines
 	}
-	entries, err := s.deps.DB.ListLogs(ctx, dep.ID, 0, limit)
+	if limit > maxLogLines {
+		limit = maxLogLines
+	}
+	entries, err := s.deps.DB.ListLogs(ctx, dep.ID, 0, limit+1)
 	if err != nil {
 		return nil, err
 	}
+	truncated := len(entries) > limit
+	if truncated {
+		entries = entries[:limit]
+	}
 	logs := make([]map[string]any, 0, len(entries))
 	for _, entry := range entries {
+		line := entry.Line
+		if len(line) > maxLogLineBytes {
+			line = line[:maxLogLineBytes] + " [truncated]"
+		}
 		logs = append(logs, map[string]any{
-			"seq": entry.Seq, "stream": entry.Stream, "line": entry.Line,
+			"seq": entry.Seq, "stream": entry.Stream, "line": line,
 			"created_at": entry.CreatedAt,
 		})
 	}
 	return map[string]any{
 		"deployment": deploymentSummary(dep),
 		"logs":       logs,
+		"returned":   len(logs),
+		"truncated":  truncated,
 	}, nil
 }
 
@@ -561,7 +580,7 @@ func tools() []tool {
 		{Name: "get_deployment_logs", Description: "Read redacted logs for a project deployment. Defaults to the newest deployment.", InputSchema: object(map[string]any{
 			"project":       stringProp("Project ID or slug."),
 			"deployment_id": stringProp("Optional deployment ID."),
-			"limit":         map[string]any{"type": "integer", "description": "Maximum lines, up to 2000."},
+			"limit":         map[string]any{"type": "integer", "description": "Maximum lines. Default 200, capped at 500."},
 		}, "project")},
 		{Name: "list_services", Description: "List optional database services and their runtime state.", InputSchema: object(map[string]any{})},
 		{Name: "domain_check", Description: "Check DNS A/AAAA records, ports 80 and 443, Caddy and the TLS certificate.", InputSchema: object(map[string]any{

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/varadaraj772/drydock/internal/db"
@@ -93,6 +94,13 @@ type Manager struct {
 	HTTP    *http.Client
 	Logger  *slog.Logger
 	limit   chan struct{}
+
+	mu     sync.Mutex
+	root   context.Context
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+	closed bool
 }
 
 // New builds a notification manager.
@@ -103,9 +111,48 @@ func New(database *db.DB, secretManager *secrets.Manager, client *http.Client, l
 	if logger == nil {
 		logger = slog.Default()
 	}
+	deliveryCtx, cancel := context.WithCancel(context.Background())
 	return &Manager{
 		DB: database, Secrets: secretManager, HTTP: client, Logger: logger,
-		limit: make(chan struct{}, 8),
+		limit: make(chan struct{}, 8), root: context.Background(),
+		ctx: deliveryCtx, cancel: cancel,
+	}
+}
+
+// SetRootContext ties background deliveries to daemon or command shutdown.
+func (m *Manager) SetRootContext(ctx context.Context) {
+	if m == nil || ctx == nil {
+		return
+	}
+	m.mu.Lock()
+	m.root = ctx
+	m.mu.Unlock()
+}
+
+// Wait blocks until in-flight deliveries finish or their root context is
+// canceled.
+func (m *Manager) Wait() {
+	if m == nil {
+		return
+	}
+	m.wg.Wait()
+}
+
+// Close stops accepting new events and waits for in-flight deliveries.
+func (m *Manager) Close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.closed = true
+	cancel := m.cancel
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	m.wg.Wait()
+	if m.HTTP != nil {
+		m.HTTP.CloseIdleConnections()
 	}
 }
 
@@ -245,17 +292,36 @@ func (m *Manager) Enqueue(event Event) {
 	if event.Timestamp.IsZero() {
 		event.Timestamp = time.Now().UTC()
 	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	root := m.root
+	if root == nil {
+		root = context.Background()
+	}
+	managerCtx := m.ctx
+	if managerCtx == nil {
+		managerCtx = context.Background()
+	}
+	m.wg.Add(1)
+	m.mu.Unlock()
 	select {
 	case m.limit <- struct{}{}:
 		go func() {
+			defer m.wg.Done()
 			defer func() { <-m.limit }()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			ctx, cancel := context.WithTimeout(root, 20*time.Second)
 			defer cancel()
+			stop := context.AfterFunc(managerCtx, cancel)
+			defer stop()
 			if err := m.Deliver(ctx, event); err != nil {
 				m.Logger.Warn("notification delivery failed", "event", event.Name, "err", err)
 			}
 		}()
 	default:
+		m.wg.Done()
 		m.Logger.Warn("notification queue is full; dropping event", "event", event.Name, "project", event.Project.Slug)
 	}
 }

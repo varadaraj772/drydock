@@ -129,6 +129,76 @@ func TestDisabledTargetIsSkipped(t *testing.T) {
 	}
 }
 
+func TestCloseStopsNewDeliveries(t *testing.T) {
+	manager, _, _ := testNotifier(t)
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+	}))
+	defer server.Close()
+	if _, err := manager.Create(context.Background(), notify.CreateInput{
+		Name: "closed", Kind: notify.KindGeneric, URL: server.URL, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager.Close()
+	manager.Enqueue(notify.Event{Name: notify.EventDeploySucceeded})
+	manager.Wait()
+	if calls != 0 {
+		t.Fatalf("closed manager delivered %d requests", calls)
+	}
+}
+
+func TestCloseCancelsInFlightDelivery(t *testing.T) {
+	manager, _, _ := testNotifier(t)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		<-release
+	}))
+	defer server.Close()
+	defer close(release)
+	if _, err := manager.Create(context.Background(), notify.CreateInput{
+		Name: "slow", Kind: notify.KindGeneric, URL: server.URL, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager.Enqueue(notify.Event{Name: notify.EventDeploySucceeded})
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delivery did not start")
+	}
+	start := time.Now()
+	manager.Close()
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("Close took %s, want canceled delivery to finish promptly", elapsed)
+	}
+}
+
+func TestCanceledRootSkipsDelivery(t *testing.T) {
+	manager, _, _ := testNotifier(t)
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+	}))
+	defer server.Close()
+	if _, err := manager.Create(context.Background(), notify.CreateInput{
+		Name: "canceled", Kind: notify.KindGeneric, URL: server.URL, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	manager.SetRootContext(ctx)
+	cancel()
+	manager.Enqueue(notify.Event{Name: notify.EventDeploySucceeded})
+	manager.Wait()
+	if calls != 0 {
+		t.Fatalf("canceled root delivered %d requests", calls)
+	}
+}
+
 func TestTelegramRequiresChatID(t *testing.T) {
 	manager, _, _ := testNotifier(t)
 	if _, err := manager.Create(context.Background(), notify.CreateInput{

@@ -35,11 +35,11 @@ export function LogPanel({ deployment }: { deployment: Deployment }) {
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState<LevelFilter>("ALL");
   const scrollRef = useRef<HTMLDivElement>(null);
-  const seen = useRef(new Set<number>());
+  const lastSeq = useRef(0);
 
   useEffect(() => {
     setLogs([]);
-    seen.current = new Set();
+    lastSeq.current = 0;
     setState("connecting");
     setError("");
     const source = new EventSource(`/api/deployments/${deployment.id}/logs/stream`);
@@ -51,8 +51,8 @@ export function LogPanel({ deployment }: { deployment: Deployment }) {
     source.onmessage = (event) => {
       try {
         const entry = JSON.parse(event.data) as LogEntry;
-        if (seen.current.has(entry.seq)) return;
-        seen.current.add(entry.seq);
+        if (entry.seq <= lastSeq.current) return;
+        lastSeq.current = entry.seq;
         setLogs((current) => [...current.slice(-4000), entry]);
       } catch {
         setError("Received an unreadable log line.");

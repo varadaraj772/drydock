@@ -43,6 +43,22 @@ type fakeCaddy struct {
 	failPatchOnce    bool
 	omitUpstreamETag bool
 	requests         []string
+	connections      int
+}
+
+func (f *fakeCaddy) connState(_ net.Conn, state http.ConnState) {
+	if state != http.StateNew {
+		return
+	}
+	f.mu.Lock()
+	f.connections++
+	f.mu.Unlock()
+}
+
+func (f *fakeCaddy) connectionCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connections
 }
 
 func (f *fakeCaddy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -244,7 +260,7 @@ func startFake(t *testing.T) (*fakeCaddy, *caddy.Client) {
 		t.Fatal(err)
 	}
 	fake := &fakeCaddy{}
-	srv := &http.Server{Handler: fake, ReadHeaderTimeout: time.Second}
+	srv := &http.Server{Handler: fake, ReadHeaderTimeout: time.Second, ConnState: fake.connState}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	return fake, caddy.New(socket, caddy.WithTimeout(time.Second), caddy.WithRetries(4))
@@ -288,6 +304,32 @@ func TestEnsureRouteCreatesThenPatches(t *testing.T) {
 	if routes[0].Handle[0].Upstreams[0].Dial != "127.0.0.1:30001" {
 		t.Fatalf("dial after update = %q", routes[0].Handle[0].Upstreams[0].Dial)
 	}
+}
+
+func TestClientReusesUnixConnections(t *testing.T) {
+	fake, client := startFake(t)
+	ctx := context.Background()
+
+	if err := client.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.EnsureRoute(ctx, caddy.Route{
+		ProjectID: "prj_pool",
+		Host:      "pool.example.com",
+		Upstream:  "127.0.0.1:30000",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SwapUpstream(ctx, "prj_pool", "127.0.0.1:30001"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CurrentUpstream(ctx, "prj_pool"); err != nil {
+		t.Fatal(err)
+	}
+	if connections := fake.connectionCount(); connections != 1 {
+		t.Fatalf("Unix connections = %d, want 1 pooled connection", connections)
+	}
+	client.CloseIdleConnections()
 }
 
 func TestSwapUpstreamRetriesOn412(t *testing.T) {

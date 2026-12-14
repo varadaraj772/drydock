@@ -171,10 +171,12 @@ func run() error {
 	serviceManager := addons.New(database, dockerClient, manager, logger)
 	registryManager := registry.New(database, manager)
 	notifier := notify.New(database, manager, nil, logger)
+	notifier.SetRootContext(ctx)
 	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{
 		HealthTimeout:   *healthWait,
 		HealthInterval:  *healthPoll,
 		StabilityWindow: *stability,
+		RootCtx:         ctx,
 	})
 	deployer.Pruner = gc.DeployPruner{Collector: collector}
 
@@ -267,5 +269,7 @@ func run() error {
 	case <-time.After(10 * time.Second):
 		logger.Warn("background jobs did not stop in time")
 	}
+	notifier.Close()
+	caddyClient.CloseIdleConnections()
 	return nil
 }

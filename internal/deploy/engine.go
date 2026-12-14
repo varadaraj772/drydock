@@ -79,6 +79,7 @@ type Options struct {
 	DrainTimeout      time.Duration
 	RetainImages      int
 	ProberFactory     func(mode HealthMode, path string) Prober
+	RootCtx           context.Context
 }
 
 // Defaults used in production.
@@ -113,6 +114,9 @@ func (o Options) normalized() Options {
 	if o.ProberFactory == nil {
 		o.ProberFactory = DefaultProber
 	}
+	if o.RootCtx == nil {
+		o.RootCtx = context.Background()
+	}
 	return o
 }
 
@@ -143,7 +147,35 @@ type Engine struct {
 	Options Options
 
 	lockMu sync.Mutex
-	locks  map[string]*sync.Mutex
+	locks  map[string]*projectGate
+}
+
+// projectGate serialises deployments for one project without holding a mutex
+// while a caller waits. Waiting is context-aware so shutdown can cancel it.
+type projectGate struct {
+	token chan struct{}
+}
+
+func newProjectGate() *projectGate {
+	gate := &projectGate{token: make(chan struct{}, 1)}
+	gate.token <- struct{}{}
+	return gate
+}
+
+func (g *projectGate) acquire(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-g.token:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (g *projectGate) release() {
+	g.token <- struct{}{}
 }
 
 // New builds an engine.
@@ -155,7 +187,7 @@ func New(database *db.DB, runtime Runtime, proxy Proxy, opts Options) *Engine {
 		Proxy:   proxy,
 		Logger:  logger,
 		Options: opts.normalized(),
-		locks:   make(map[string]*sync.Mutex),
+		locks:   make(map[string]*projectGate),
 	}
 }
 
@@ -167,7 +199,14 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 	if req.ProjectID == "" {
 		return nil, errors.New("deploy: project id is required")
 	}
-	unlock := e.lockProject(req.ProjectID)
+	// This per-project gate is the only lock held across runtime waits. It is
+	// scoped to one project, so unrelated projects, API reads and webhook
+	// writes continue while a release is in flight. No DB transaction or
+	// shared mutex is held here.
+	unlock, err := e.lockProject(ctx, req.ProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("deploy: wait for project: %w", err)
+	}
 	defer unlock()
 
 	project, err := e.DB.GetProject(ctx, req.ProjectID)
@@ -602,26 +641,28 @@ func (e *Engine) waitHealthy(ctx context.Context, prober Prober, port int) error
 }
 
 func (e *Engine) prune(projectID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(e.Options.RootCtx, 2*time.Minute)
 	defer cancel()
 	if err := e.Pruner.PruneProject(ctx, projectID, e.Options.RetainImages); err != nil {
 		e.Logger.Warn("image prune failed", "project", projectID, "err", err)
 	}
 }
 
-func (e *Engine) lockProject(projectID string) func() {
+func (e *Engine) lockProject(ctx context.Context, projectID string) (func(), error) {
 	e.lockMu.Lock()
 	if e.locks == nil {
-		e.locks = make(map[string]*sync.Mutex)
+		e.locks = make(map[string]*projectGate)
 	}
-	mu, ok := e.locks[projectID]
+	gate, ok := e.locks[projectID]
 	if !ok {
-		mu = &sync.Mutex{}
-		e.locks[projectID] = mu
+		gate = newProjectGate()
+		e.locks[projectID] = gate
 	}
 	e.lockMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
+	if err := gate.acquire(ctx); err != nil {
+		return nil, err
+	}
+	return gate.release, nil
 }
 
 func cleanupContext() (context.Context, context.CancelFunc) {

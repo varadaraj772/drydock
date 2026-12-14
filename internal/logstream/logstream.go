@@ -13,7 +13,8 @@ import (
 	"github.com/varadaraj772/drydock/internal/redact"
 )
 
-const maxLineBytes = 16 << 10
+// MaxLineBytes bounds one persisted log line and the partial-line buffer.
+const MaxLineBytes = 16 << 10
 
 // Hub broadcasts persisted log entries to connected clients.
 type Hub struct {
@@ -140,16 +141,16 @@ func (s *Sink) flushLocked(final bool) {
 		s.pending = s.pending[:0]
 	}
 	// Bound the pending buffer for a stream that never emits a newline.
-	if len(s.pending) > maxLineBytes {
-		line := string(s.pending[:len(s.pending)-maxLineBytes])
-		s.pending = append(s.pending[:0], s.pending[len(s.pending)-maxLineBytes:]...)
+	if len(s.pending) > MaxLineBytes {
+		line := string(s.pending[:len(s.pending)-MaxLineBytes])
+		s.pending = append(s.pending[:0], s.pending[len(s.pending)-MaxLineBytes:]...)
 		s.persistLocked(line)
 	}
 }
 
 func (s *Sink) persistLocked(line string) {
-	if len(line) > maxLineBytes {
-		line = line[:maxLineBytes] + " [truncated]"
+	if len(line) > MaxLineBytes {
+		line = line[:MaxLineBytes] + " [truncated]"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

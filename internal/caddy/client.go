@@ -95,11 +95,14 @@ func New(socket string, opts ...Option) *Client {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, "unix", socket)
 		},
-		MaxIdleConns:        4,
-		MaxIdleConnsPerHost: 4,
-		IdleConnTimeout:     90 * time.Second,
-		DisableCompression:  true,
-		ForceAttemptHTTP2:   false,
+		MaxIdleConns:          8,
+		MaxIdleConnsPerHost:   8,
+		MaxConnsPerHost:       8,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		DisableCompression:    true,
+		ForceAttemptHTTP2:     false,
 	}
 	c := &Client{
 		http: &http.Client{
@@ -118,6 +121,13 @@ func New(socket string, opts ...Option) *Client {
 
 // SocketPath reports the admin socket in use.
 func (c *Client) SocketPath() string { return c.socket }
+
+// CloseIdleConnections releases pooled Unix socket connections during shutdown.
+func (c *Client) CloseIdleConnections() {
+	if c != nil && c.http != nil {
+		c.http.CloseIdleConnections()
+	}
+}
 
 // RouteID returns the deterministic Caddy @id for a project.
 func RouteID(projectID string) (string, error) {

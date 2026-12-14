@@ -30,6 +30,10 @@ var ErrNotFound = errors.New("db: not found")
 // DefaultBusyTimeout is how long SQLite waits for a conflicting lock.
 const DefaultBusyTimeout = 5 * time.Second
 
+// defaultCacheSizeKiB keeps the per-connection page cache bounded. Negative
+// values are interpreted by SQLite as KiB.
+const defaultCacheSizeKiB = -8000
+
 // Options configures Open.
 type Options struct {
 	// Path is the SQLite database file. Parent directories are created.
@@ -228,7 +232,8 @@ func writerDSN(path string, busy time.Duration) string {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(NORMAL)")
 	q.Add("_pragma", "foreign_keys(1)")
-	q.Add("_pragma", "cache_size(-32000)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	q.Add("_pragma", fmt.Sprintf("cache_size(%d)", defaultCacheSizeKiB))
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -242,7 +247,8 @@ func readerDSN(path string, busy time.Duration) string {
 	q.Add("_pragma", "journal_mode(WAL)")
 	q.Add("_pragma", "synchronous(NORMAL)")
 	q.Add("_pragma", "foreign_keys(1)")
-	q.Add("_pragma", "cache_size(-32000)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	q.Add("_pragma", fmt.Sprintf("cache_size(%d)", defaultCacheSizeKiB))
 	q.Add("_pragma", "query_only(1)")
 	u.RawQuery = q.Encode()
 	return u.String()
@@ -276,6 +282,20 @@ func verifyPragmas(ctx context.Context, conn *sql.DB, busy time.Duration) error 
 	}
 	if timeout != int(busy.Milliseconds()) {
 		return fmt.Errorf("db: busy_timeout is %d, expected %d", timeout, busy.Milliseconds())
+	}
+	var tempStore int
+	if err := conn.QueryRowContext(ctx, `PRAGMA temp_store`).Scan(&tempStore); err != nil {
+		return fmt.Errorf("db: read temp_store: %w", err)
+	}
+	if tempStore != 2 { // MEMORY
+		return fmt.Errorf("db: temp_store is %d, expected 2 (MEMORY)", tempStore)
+	}
+	var cacheSize int
+	if err := conn.QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&cacheSize); err != nil {
+		return fmt.Errorf("db: read cache_size: %w", err)
+	}
+	if cacheSize != defaultCacheSizeKiB {
+		return fmt.Errorf("db: cache_size is %d, expected %d", cacheSize, defaultCacheSizeKiB)
 	}
 	return nil
 }

@@ -62,10 +62,11 @@ func deployImageCmd(cfg config.Config, args []string) error {
 	}
 	defer dockerClient.Close()
 	caddyClient := caddy.New(cfg.CaddySocket)
-	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
+	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{RootCtx: ctx})
 	registryManager := registry.New(database, secretManager)
 	serviceManager := addons.New(database, dockerClient, secretManager, slog.Default())
 	notifier := notify.New(database, secretManager, nil, slog.Default())
+	notifier.SetRootContext(ctx)
 	pipe := pipeline.New(pipeline.Options{
 		DB: database, Secrets: secretManager, Deployer: deployer,
 		Registry: registryManager, Notifier: notifier, Services: serviceManager,
@@ -96,6 +97,8 @@ func deployImageCmd(cfg config.Config, args []string) error {
 	}
 	fmt.Printf("image deployment queued for %s: %s\n", project.Slug, imageRef)
 	pipe.Wait()
+	notifier.Close()
+	caddyClient.CloseIdleConnections()
 	stored, err := database.GetDeployment(ctx, dep.ID)
 	if err != nil {
 		return err

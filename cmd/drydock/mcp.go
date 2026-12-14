@@ -62,7 +62,8 @@ func mcpCmd(cfg config.Config, args []string) error {
 	serviceManager := addons.New(database, dockerClient, secretManager, logger)
 	registryManager := registry.New(database, secretManager)
 	notifier := notify.New(database, secretManager, nil, logger)
-	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
+	notifier.SetRootContext(ctx)
+	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{RootCtx: ctx})
 	pipe := pipeline.New(pipeline.Options{
 		DB: database, Secrets: secretManager,
 		Builder: builder.New(builder.Options{
@@ -79,7 +80,11 @@ func mcpCmd(cfg config.Config, args []string) error {
 		Config: cfg, Version: buildinfo.Version, Logger: logger,
 	})
 	if err := server.Serve(ctx, os.Stdin, os.Stdout); err != nil {
+		notifier.Close()
+		caddyClient.CloseIdleConnections()
 		return fmt.Errorf("mcp: %w", err)
 	}
+	notifier.Close()
+	caddyClient.CloseIdleConnections()
 	return nil
 }

@@ -58,12 +58,14 @@ func rollbackCmd(cfg config.Config, args []string) error {
 	}
 	defer dockerClient.Close()
 	caddyClient := caddy.New(cfg.CaddySocket)
-	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
+	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{RootCtx: ctx})
+	notifier := notify.New(database, secretManager, nil, slog.Default())
+	notifier.SetRootContext(ctx)
 	pipe := pipeline.New(pipeline.Options{
 		DB: database, Secrets: secretManager, Deployer: deployer,
 		Services: addons.New(database, dockerClient, secretManager, slog.Default()),
 		Registry: registry.New(database, secretManager),
-		Notifier: notify.New(database, secretManager, nil, slog.Default()),
+		Notifier: notifier,
 		DataDir:  cfg.DataDir, RootCtx: ctx, Logger: slog.Default(),
 	})
 
@@ -83,6 +85,8 @@ func rollbackCmd(cfg config.Config, args []string) error {
 	}
 	fmt.Printf("rollback queued for %s: %s\n", project.Slug, dep.ImageRef)
 	pipe.Wait()
+	notifier.Close()
+	caddyClient.CloseIdleConnections()
 	stored, err := database.GetDeployment(ctx, dep.ID)
 	if err != nil {
 		return err

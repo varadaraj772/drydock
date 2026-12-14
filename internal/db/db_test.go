@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"runtime"
 	"sync"
@@ -51,8 +52,23 @@ func TestOpenConfiguresSQLite(t *testing.T) {
 	if err := d.Writer().QueryRowContext(ctx, `PRAGMA cache_size`).Scan(&cache); err != nil {
 		t.Fatal(err)
 	}
-	if cache != -32000 {
-		t.Fatalf("cache_size = %d, want -32000", cache)
+	if cache != -8000 {
+		t.Fatalf("cache_size = %d, want -8000", cache)
+	}
+
+	var tempStore int
+	if err := d.Writer().QueryRowContext(ctx, `PRAGMA temp_store`).Scan(&tempStore); err != nil {
+		t.Fatal(err)
+	}
+	if tempStore != 2 {
+		t.Fatalf("temp_store = %d, want 2 (MEMORY)", tempStore)
+	}
+	var readerTempStore int
+	if err := d.Reader().QueryRowContext(ctx, `PRAGMA temp_store`).Scan(&readerTempStore); err != nil {
+		t.Fatal(err)
+	}
+	if readerTempStore != 2 {
+		t.Fatalf("reader temp_store = %d, want 2 (MEMORY)", readerTempStore)
 	}
 
 	if got := d.Writer().Stats().MaxOpenConnections; got != 1 {
@@ -266,6 +282,77 @@ func TestConcurrentWritesAreSerialised(t *testing.T) {
 	}
 	if len(vars) != 16 {
 		t.Fatalf("got %d vars, want 16", len(vars))
+	}
+}
+
+func TestConcurrentReadWriteDoesNotReturnBusy(t *testing.T) {
+	d := openTestDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p, err := d.CreateProject(ctx, "Mixed", "mixed", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := &db.Deployment{ProjectID: p.ID, Status: db.DeployActive}
+	if err := d.CreateDeployment(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+
+	const writers = 8
+	const readers = 8
+	const iterations = 50
+	var wg sync.WaitGroup
+	errs := make(chan error, writers*iterations+readers*iterations)
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				key := fmt.Sprintf("KEY_%d_%d", i, j)
+				if err := d.PutEnvVar(ctx, p.ID, key, []byte{byte(j)}, false); err != nil {
+					errs <- err
+					return
+				}
+				if _, err := d.AppendLog(ctx, dep.ID, "stdout", fmt.Sprintf("writer %d line %d", i, j)); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}(i)
+	}
+	for i := 0; i < readers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				if _, err := d.GetProject(ctx, p.ID); err != nil {
+					errs <- err
+					return
+				}
+				if _, err := d.ListEnvVars(ctx, p.ID); err != nil {
+					errs <- err
+					return
+				}
+				if _, err := d.ListLogs(ctx, dep.ID, 0, 100); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent read/write: %v", err)
+		}
+	}
+	logs, err := d.ListLogs(ctx, dep.ID, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(logs) != writers*iterations {
+		t.Fatalf("logs = %d, want %d", len(logs), writers*iterations)
 	}
 }
 

@@ -136,7 +136,7 @@ func TestProjectToolsAndLogRedaction(t *testing.T) {
 	if isError {
 		t.Fatalf("list_projects failed: %s", text)
 	}
-	if !strings.Contains(text, `"slug": "api"`) {
+	if !strings.Contains(text, `"slug":"api"`) {
 		t.Fatalf("project missing from listing: %s", text)
 	}
 
@@ -157,6 +157,41 @@ func TestProjectToolsAndLogRedaction(t *testing.T) {
 	}
 	if !strings.Contains(text, "[REDACTED]") {
 		t.Fatalf("logs were not redacted: %s", text)
+	}
+}
+
+func TestDeploymentLogsCapAndTruncation(t *testing.T) {
+	server, database, _ := newServer(t)
+	ctx := context.Background()
+	project, err := database.CreateProject(ctx, "Logs", "logs", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := &db.Deployment{ProjectID: project.ID, Status: db.DeployActive}
+	if err := database.CreateDeployment(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if _, err := database.AppendLog(ctx, dep.ID, "stdout", "line"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, isError := callTool(t, server, "get_deployment_logs", map[string]any{
+		"project": "logs", "limit": 2,
+	})
+	if isError {
+		t.Fatalf("get_deployment_logs failed: %s", text)
+	}
+	var result struct {
+		Returned  int   `json:"returned"`
+		Truncated bool  `json:"truncated"`
+		Logs      []any `json:"logs"`
+	}
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("decode result: %v: %s", err, text)
+	}
+	if result.Returned != 2 || len(result.Logs) != 2 || !result.Truncated {
+		t.Fatalf("unexpected capped result: %+v", result)
 	}
 }
 

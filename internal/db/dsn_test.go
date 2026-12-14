@@ -28,7 +28,8 @@ func TestWriterDSN(t *testing.T) {
 		"journal_mode(WAL)",
 		"synchronous(NORMAL)",
 		"foreign_keys(1)",
-		"cache_size(-32000)",
+		"temp_store(MEMORY)",
+		"cache_size(-8000)",
 	} {
 		if !slices.Contains(q["_pragma"], pragma) {
 			t.Errorf("missing pragma %q in %v", pragma, q["_pragma"])
