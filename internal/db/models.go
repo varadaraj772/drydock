@@ -8,6 +8,13 @@ const (
 	BuildModeLocal  = "local"
 )
 
+// Project source types. Git projects build from a repository; image projects
+// deploy a prebuilt OCI image reference directly.
+const (
+	SourceGit   = "git"
+	SourceImage = "image"
+)
+
 // Deployment lifecycle states. The state machine is enforced in the deploy
 // engine; the database stores the current label.
 const (
@@ -70,12 +77,39 @@ type Project struct {
 	OwnerID                 string
 	InstallationID          *int64
 	AutoDeploy              bool
+	SourceType              string
+	ImageRef                string
+	RegistryID              string
 	PreviousHealthyImageRef string
 	PreviousHealthyImageID  string
 	PreviousHealthyCommit   string
 	PreviousHealthyConfig   string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
+}
+
+// Registry is an encrypted container registry credential. PasswordEnc is an
+// AES-GCM envelope and is never returned by the API.
+type Registry struct {
+	ID          string
+	Name        string
+	Host        string
+	Username    string
+	PasswordEnc []byte
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+// NotificationTarget is an encrypted outbound webhook destination.
+type NotificationTarget struct {
+	ID        string
+	Name      string
+	Kind      string
+	URLEnc    []byte
+	ChatID    string
+	Enabled   bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // BuildConfig holds per-project build and runtime overrides. Empty override

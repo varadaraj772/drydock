@@ -46,8 +46,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 5 {
-		t.Fatalf("schema version = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("schema version = %d, want 6", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {

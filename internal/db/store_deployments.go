@@ -305,6 +305,9 @@ func (d *DB) RestoreProject(ctx context.Context, p Project) (*Project, error) {
 	if p.Branch == "" {
 		p.Branch = "main"
 	}
+	if p.SourceType == "" {
+		p.SourceType = SourceGit
+	}
 	if p.ID == "" {
 		p.ID = NewID("prj")
 	}
@@ -328,17 +331,21 @@ func (d *DB) RestoreProject(ctx context.Context, p Project) (*Project, error) {
 	case err == nil:
 		p.ID = existingID
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?, slug = ?, repo_url = ?,
-			repo_full_name = ?, branch = ?, installation_id = ?, auto_deploy = ?, updated_at = ? WHERE id = ?`,
+			repo_full_name = ?, branch = ?, installation_id = ?, auto_deploy = ?,
+			source_type = ?, image_ref = ?, registry_id = ?, updated_at = ? WHERE id = ?`,
 			p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
-			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, p.ID); err != nil {
+			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.SourceType, p.ImageRef,
+			nullableString(p.RegistryID), now, p.ID); err != nil {
 			return nil, fmt.Errorf("db: restore update project: %w", err)
 		}
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.ExecContext(ctx, `INSERT INTO projects
-			(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id, auto_deploy, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?)`,
+			(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id,
+			 auto_deploy, source_type, image_ref, registry_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?, ?, ?, ?)`,
 			p.ID, p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
-			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, now); err != nil {
+			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.SourceType, p.ImageRef,
+			nullableString(p.RegistryID), now, now); err != nil {
 			return nil, fmt.Errorf("db: restore insert project: %w", err)
 		}
 	default:

@@ -66,8 +66,8 @@ func TestOpenConfiguresSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("schema version = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("schema version = %d, want 6", version)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -187,8 +187,8 @@ func TestOpenIsIdempotentAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 5 {
-		t.Fatalf("version after reopen = %d, want 5", version)
+	if version != 6 {
+		t.Fatalf("version after reopen = %d, want 6", version)
 	}
 }
 

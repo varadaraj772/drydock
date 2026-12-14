@@ -151,6 +151,22 @@ func ServicePasswordSecretName(serviceID string) string {
 // ServicePasswordKind is the AES-GCM associated-data kind for add-on passwords.
 const ServicePasswordKind = "db_password"
 
+// RegistryPasswordSecretName is the stable name for a registry password.
+func RegistryPasswordSecretName(registryID string) string {
+	return "registry:" + registryID + ":password"
+}
+
+// RegistryPasswordKind is the AES-GCM associated-data kind for registry passwords.
+const RegistryPasswordKind = "registry_password"
+
+// NotificationURLSecretName is the stable name for a notification webhook URL.
+func NotificationURLSecretName(targetID string) string {
+	return "notification:" + targetID + ":url"
+}
+
+// NotificationURLKind is the AES-GCM associated-data kind for webhook URLs.
+const NotificationURLKind = "notification_url"
+
 // PutInstanceSecret encrypts a named instance secret (GitHub PEM, tokens).
 func (m *Manager) PutInstanceSecret(ctx context.Context, name, kind string, value []byte) error {
 	if name == "" {
@@ -273,6 +289,28 @@ func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
 		plain, err := m.OpenInstance(ServicePasswordSecretName(svc.ID), ServicePasswordKind, svc.PasswordEnc)
 		if err != nil {
 			return nil, fmt.Errorf("secrets: decrypt service %s during refresh: %w", svc.ID, err)
+		}
+		values = append(values, string(plain))
+	}
+	registries, err := m.store.ListRegistries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, reg := range registries {
+		plain, err := m.OpenInstance(RegistryPasswordSecretName(reg.ID), RegistryPasswordKind, reg.PasswordEnc)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: decrypt registry %s during refresh: %w", reg.ID, err)
+		}
+		values = append(values, string(plain))
+	}
+	targets, err := m.store.ListNotificationTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, target := range targets {
+		plain, err := m.OpenInstance(NotificationURLSecretName(target.ID), NotificationURLKind, target.URLEnc)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: decrypt notification %s during refresh: %w", target.ID, err)
 		}
 		values = append(values, string(plain))
 	}

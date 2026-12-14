@@ -29,6 +29,7 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 		Branch:     branch,
 		OwnerID:    ownerID,
 		AutoDeploy: true,
+		SourceType: SourceGit,
 		CreatedAt:  parseOrZero(now),
 		UpdatedAt:  parseOrZero(now),
 	}
@@ -39,9 +40,11 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 	defer tx.Rollback()
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO projects
-		(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id, auto_deploy, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, '', ?, NULL, 1, ?, ?)`,
-		p.ID, p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch, nullableString(p.OwnerID), now, now); err != nil {
+		(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id,
+		 auto_deploy, source_type, image_ref, registry_id, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, '', ?, NULL, 1, ?, '', NULL, ?, ?)`,
+		p.ID, p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch, nullableString(p.OwnerID),
+		SourceGit, now, now); err != nil {
 		return nil, fmt.Errorf("db: insert project: %w", err)
 	}
 	if p.OwnerID != "" {
@@ -64,6 +67,7 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 
 const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_dir,
 	COALESCE(owner_id, ''), COALESCE(installation_id, 0), auto_deploy,
+	source_type, image_ref, COALESCE(registry_id, ''),
 	previous_healthy_image_ref, previous_healthy_image_id, previous_healthy_commit_sha,
 	previous_healthy_config, created_at, updated_at`
 
@@ -103,11 +107,16 @@ func (d *DB) UpdateProject(ctx context.Context, p *Project) error {
 		return errors.New("db: project id is required")
 	}
 	now := Now()
+	if p.SourceType == "" {
+		p.SourceType = SourceGit
+	}
 	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET
 		name = ?, slug = ?, repo_url = ?, repo_full_name = ?, branch = ?,
-		installation_id = ?, auto_deploy = ?, updated_at = ? WHERE id = ?`,
+		installation_id = ?, auto_deploy = ?, source_type = ?, image_ref = ?,
+		registry_id = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
-		nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, p.ID)
+		nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.SourceType, p.ImageRef,
+		nullableString(p.RegistryID), now, p.ID)
 	if err != nil {
 		return fmt.Errorf("db: update project: %w", err)
 	}
@@ -370,6 +379,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var created, updated string
 	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.RepoFullName, &p.Branch, &p.RepoDir,
 		&p.OwnerID, &installationID, &autoDeploy,
+		&p.SourceType, &p.ImageRef, &p.RegistryID,
 		&p.PreviousHealthyImageRef, &p.PreviousHealthyImageID, &p.PreviousHealthyCommit,
 		&p.PreviousHealthyConfig, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {

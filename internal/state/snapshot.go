@@ -38,6 +38,8 @@ type Project struct {
 	Branch         string `toml:"branch"`
 	InstallationID *int64 `toml:"installation_id,omitempty"`
 	AutoDeploy     *bool  `toml:"auto_deploy,omitempty"`
+	SourceType     string `toml:"source_type,omitempty"`
+	ImageRef       string `toml:"image_ref,omitempty"`
 	Build          Build  `toml:"build"`
 	Route          *Route `toml:"route,omitempty"`
 	Env            []Env  `toml:"env,omitempty"`
@@ -85,6 +87,10 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 			return Snapshot{}, fmt.Errorf("state: build config for %s: %w", p.Slug, err)
 		}
 		autoDeploy := p.AutoDeploy
+		sourceType := p.SourceType
+		if sourceType == db.SourceGit {
+			sourceType = ""
+		}
 		entry := Project{
 			ID:             p.ID,
 			Name:           p.Name,
@@ -94,6 +100,8 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 			Branch:         p.Branch,
 			InstallationID: p.InstallationID,
 			AutoDeploy:     &autoDeploy,
+			SourceType:     sourceType,
+			ImageRef:       p.ImageRef,
 			Build: Build{
 				Mode:               cfg.BuildMode,
 				DockerfilePath:     cfg.DockerfilePath,
@@ -295,6 +303,8 @@ func (r *Restorer) Restore(ctx context.Context, s Snapshot) (Report, error) {
 			Branch:         p.Branch,
 			InstallationID: p.InstallationID,
 			AutoDeploy:     autoDeploy,
+			SourceType:     p.SourceType,
+			ImageRef:       p.ImageRef,
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("restore project %s: %w", p.Slug, err))
@@ -389,6 +399,12 @@ func validate(s Snapshot) error {
 		}
 		if p.InstallationID != nil && *p.InstallationID < 0 {
 			return fmt.Errorf("state: project %s has a negative installation id", p.Slug)
+		}
+		if p.SourceType != "" && p.SourceType != db.SourceGit && p.SourceType != db.SourceImage {
+			return fmt.Errorf("state: project %s has an invalid source type", p.Slug)
+		}
+		if p.SourceType == db.SourceImage && strings.TrimSpace(p.ImageRef) == "" {
+			return fmt.Errorf("state: image project %s has no image reference", p.Slug)
 		}
 		seen := make(map[string]struct{}, len(p.Env))
 		for _, e := range p.Env {

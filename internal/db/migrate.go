@@ -218,6 +218,32 @@ var migrations = [][]string{
 		`ALTER TABLE projects ADD COLUMN previous_healthy_commit_sha TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN previous_healthy_config TEXT NOT NULL DEFAULT ''`,
 	},
+	// 6: prebuilt OCI image sources, encrypted registry credentials and
+	// outbound notification targets
+	{
+		`ALTER TABLE projects ADD COLUMN source_type TEXT NOT NULL DEFAULT 'git'`,
+		`ALTER TABLE projects ADD COLUMN image_ref TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN registry_id TEXT`,
+		`CREATE TABLE registries (
+			id              TEXT PRIMARY KEY,
+			name            TEXT NOT NULL UNIQUE,
+			host            TEXT NOT NULL,
+			username        TEXT NOT NULL DEFAULT '',
+			password_enc    BLOB NOT NULL,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL
+		)`,
+		`CREATE TABLE notification_targets (
+			id              TEXT PRIMARY KEY,
+			name            TEXT NOT NULL UNIQUE,
+			kind            TEXT NOT NULL,
+			url_enc         BLOB NOT NULL,
+			chat_id         TEXT NOT NULL DEFAULT '',
+			enabled         INTEGER NOT NULL DEFAULT 1,
+			created_at      TEXT NOT NULL,
+			updated_at      TEXT NOT NULL
+		)`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {
