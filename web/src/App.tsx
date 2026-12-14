@@ -8,6 +8,7 @@ import { EmptyState, Spinner } from "./components/ui";
 import { LoginPage, SetupPage } from "./pages/AuthPages";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectPage } from "./pages/ProjectPage";
+import { ServicesPage } from "./pages/ServicesPage";
 import { GitHubPage } from "./pages/GitHubPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SystemPage } from "./pages/SystemPage";
@@ -123,6 +124,7 @@ export default function App() {
           <Route path="/" element={<Navigate to="/projects" replace />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:id" element={<ProjectPage />} />
+          <Route path="/services" element={<ServicesPage />} />
           <Route path="/github" element={<GitHubPage />} />
           <Route path="/system" element={<SystemPage user={user} />} />
           <Route

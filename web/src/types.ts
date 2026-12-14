@@ -63,6 +63,31 @@ export interface Project {
   updated_at: string;
 }
 
+export interface Service {
+  id: string;
+  name: string;
+  engine: "postgres" | "redis" | "mongodb";
+  image: string;
+  username?: string;
+  database_name?: string;
+  memory_limit_mb: number;
+  cpu_cores: number;
+  pids_limit: number;
+  expose_port: boolean;
+  volume_name: string;
+  password_configured: boolean;
+  host: string;
+  port: number;
+  state: string;
+  container_id?: string;
+  host_port?: number;
+  status_error?: string;
+  linked_projects: string[];
+  warning: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface EnvKey {
   key: string;
   build_time: boolean;

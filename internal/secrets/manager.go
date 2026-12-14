@@ -143,6 +143,14 @@ func (m *Manager) DeleteEnv(ctx context.Context, projectID, key string) error {
 	return m.refreshIndex(ctx)
 }
 
+// ServicePasswordSecretName is the stable name for a database add-on password.
+func ServicePasswordSecretName(serviceID string) string {
+	return "service:" + serviceID + ":password"
+}
+
+// ServicePasswordKind is the AES-GCM associated-data kind for add-on passwords.
+const ServicePasswordKind = "db_password"
+
 // PutInstanceSecret encrypts a named instance secret (GitHub PEM, tokens).
 func (m *Manager) PutInstanceSecret(ctx context.Context, name, kind string, value []byte) error {
 	if name == "" {
@@ -256,6 +264,17 @@ func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
 			}
 			values = append(values, string(plain))
 		}
+	}
+	services, err := m.store.ListServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, svc := range services {
+		plain, err := m.OpenInstance(ServicePasswordSecretName(svc.ID), ServicePasswordKind, svc.PasswordEnc)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: decrypt service %s during refresh: %w", svc.ID, err)
+		}
+		values = append(values, string(plain))
 	}
 	if app, err := m.store.GetGitHubApp(ctx); err == nil {
 		pemValue, err := m.OpenInstance("github_app_pem", "pem", app.PEMEnc)

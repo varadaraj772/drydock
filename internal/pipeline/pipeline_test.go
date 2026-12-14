@@ -62,6 +62,16 @@ func (f *fakeDeployer) Deploy(_ context.Context, req deploy.Request) (*db.Deploy
 	return &db.Deployment{ID: req.DeploymentID, ProjectID: req.ProjectID, Status: db.DeployActive}, nil
 }
 
+type fakeServices struct{}
+
+func (fakeServices) HasLinks(context.Context, string) (bool, error) { return true, nil }
+func (fakeServices) EnsureInternalNetwork(context.Context) (string, error) {
+	return "drydock-internal", nil
+}
+func (fakeServices) EnvForProject(context.Context, string) ([]string, error) {
+	return []string{"DATABASE_URL=postgres://app:secret@drydock-svc-db:5432/app"}, nil
+}
+
 type fakeSecrets struct {
 	r *redact.Redactor
 }
@@ -143,6 +153,32 @@ func TestBuildAndDeployLocal(t *testing.T) {
 	if stored.ImageRef == "" {
 		t.Fatal("image ref not recorded")
 	}
+}
+
+func TestBuildAndDeployInjectsLinkedServiceEnv(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeLocal)
+	b := &fakeBuilder{}
+	dep := &fakeDeployer{ch: make(chan deploy.Request, 1)}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Builder: b, Deployer: dep,
+		Services: fakeServices{}, DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	if _, err := p.BuildAndDeploy(context.Background(), project.ID, "linked-commit"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-dep.ch:
+		env := strings.Join(req.Env, "\n")
+		if !strings.Contains(env, "DATABASE_URL=postgres://app:secret@drydock-svc-db:5432/app") {
+			t.Fatalf("linked service env missing: %v", req.Env)
+		}
+		if len(req.ExtraNetworks) != 1 || req.ExtraNetworks[0] != "drydock-internal" {
+			t.Fatalf("extra networks = %v", req.ExtraNetworks)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deploy not called")
+	}
+	p.Wait()
 }
 
 func TestBuildFailureMarksFailed(t *testing.T) {

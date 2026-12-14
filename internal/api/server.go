@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/auth"
 	"github.com/varadaraj772/drydock/internal/caddy"
 	"github.com/varadaraj772/drydock/internal/db"
@@ -39,6 +40,7 @@ type Options struct {
 	Caddy    *caddy.Client
 	Docker   *docker.Client
 	Pipeline *pipeline.Pipeline
+	Services *addons.Manager
 	GC       *gc.Collector
 	Version  string
 	Logger   *slog.Logger
@@ -61,6 +63,7 @@ type Server struct {
 	caddy    *caddy.Client
 	docker   *docker.Client
 	pipeline *pipeline.Pipeline
+	services *addons.Manager
 	gc       *gc.Collector
 	version  string
 	log      *slog.Logger
@@ -97,6 +100,7 @@ func New(opts Options) (*Server, error) {
 		caddy:    opts.Caddy,
 		docker:   opts.Docker,
 		pipeline: opts.Pipeline,
+		services: opts.Services,
 		gc:       opts.GC,
 		version:  opts.Version,
 		log:      opts.Logger,
@@ -167,6 +171,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/auth/me", s.protect(s.handleMe))
 
 	mux.Handle("GET /api/system/info", s.protect(s.handleSystemInfo))
+	mux.Handle("GET /api/services", s.admin(s.handleListServices))
+	mux.Handle("POST /api/services", s.admin(s.handleCreateService))
+	mux.Handle("GET /api/services/{id}", s.admin(s.handleGetService))
+	mux.Handle("PATCH /api/services/{id}", s.admin(s.handleUpdateService))
+	mux.Handle("DELETE /api/services/{id}", s.admin(s.handleDeleteService))
+	mux.Handle("GET /api/services/{id}/status", s.admin(s.handleServiceStatus))
+	mux.Handle("POST /api/services/{id}/{action}", s.admin(s.handleServiceAction))
 	mux.Handle("POST /api/gc", s.admin(s.handleGC))
 	mux.Handle("GET /api/state/export", s.admin(s.handleStateExport))
 	mux.Handle("POST /api/state/restore", s.admin(s.handleStateRestore))
@@ -192,6 +203,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/projects/{id}/deployments", s.protect(s.handleListDeployments))
 	mux.Handle("POST /api/projects/{id}/deployments", s.protect(s.handleTriggerDeployment))
 	mux.Handle("GET /api/projects/{id}/workflow", s.protect(s.handleWorkflow))
+	mux.Handle("GET /api/projects/{id}/services", s.protect(s.handleProjectServices))
+	mux.Handle("POST /api/projects/{id}/services", s.protect(s.handleLinkService))
+	mux.Handle("DELETE /api/projects/{id}/services/{serviceID}", s.protect(s.handleUnlinkService))
 
 	mux.Handle("GET /api/deployments/{id}", s.protect(s.handleGetDeployment))
 	mux.Handle("POST /api/deployments/{id}/rollback", s.protect(s.handleRollback))

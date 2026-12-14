@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/api"
 	"github.com/varadaraj772/drydock/internal/builder"
 	"github.com/varadaraj772/drydock/internal/buildinfo"
@@ -162,6 +163,7 @@ func run() error {
 	dockerCancel()
 
 	collector := gc.New(database, dockerClient, gc.Options{DataPath: cfg.DataDir, Retain: 3, Logger: logger})
+	serviceManager := addons.New(database, dockerClient, manager, logger)
 	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
 	deployer.Pruner = gc.DeployPruner{Collector: collector}
 
@@ -175,6 +177,7 @@ func run() error {
 		Builder:  builder.New(builder.Options{RailpackBin: cfg.RailpackBin, BuildkitHost: os.Getenv("BUILDKIT_HOST"), ManageBuildKit: true, Logger: logger}),
 		Deployer: deployer,
 		Tokens:   githubTokens{db: database, secrets: manager, apiBase: githubAPI, http: &http.Client{Timeout: 25 * time.Second}},
+		Services: serviceManager,
 		DataDir:  cfg.DataDir,
 		Logger:   logger,
 		RootCtx:  ctx,
@@ -187,6 +190,7 @@ func run() error {
 		Caddy:          caddyClient,
 		Docker:         dockerClient,
 		Pipeline:       pipe,
+		Services:       serviceManager,
 		GC:             collector,
 		Version:        buildinfo.Version,
 		Logger:         logger,

@@ -184,6 +184,32 @@ var migrations = [][]string{
 			processed_at    TEXT NOT NULL
 		)`,
 	},
+	// 4: optional stateful database add-ons and app links
+	{
+		`CREATE TABLE services (
+			id               TEXT PRIMARY KEY,
+			name             TEXT NOT NULL UNIQUE,
+			engine           TEXT NOT NULL,
+			image            TEXT NOT NULL DEFAULT '',
+			username         TEXT NOT NULL DEFAULT '',
+			password_enc     BLOB NOT NULL,
+			database_name    TEXT NOT NULL DEFAULT '',
+			memory_limit_mb  INTEGER NOT NULL DEFAULT 0,
+			cpu_cores        REAL NOT NULL DEFAULT 0,
+			pids_limit       INTEGER NOT NULL DEFAULT 0,
+			expose_port      INTEGER NOT NULL DEFAULT 0,
+			volume_name      TEXT NOT NULL,
+			created_at       TEXT NOT NULL,
+			updated_at       TEXT NOT NULL
+		)`,
+		`CREATE TABLE app_service_links (
+			project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			service_id      TEXT NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+			created_at      TEXT NOT NULL,
+			PRIMARY KEY(project_id, service_id)
+		)`,
+		`CREATE INDEX app_service_links_service_idx ON app_service_links(service_id)`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

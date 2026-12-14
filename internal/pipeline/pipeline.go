@@ -49,6 +49,13 @@ type TokenSource interface {
 	InstallationToken(ctx context.Context, installationID int64) (string, time.Time, error)
 }
 
+// ServiceProvider supplies linked database add-on environment variables.
+type ServiceProvider interface {
+	HasLinks(ctx context.Context, projectID string) (bool, error)
+	EnsureInternalNetwork(ctx context.Context) (string, error)
+	EnvForProject(ctx context.Context, projectID string) ([]string, error)
+}
+
 // Options wires the pipeline.
 type Options struct {
 	DB       *db.DB
@@ -56,6 +63,7 @@ type Options struct {
 	Builder  ImageBuilder
 	Deployer Deployer
 	Tokens   TokenSource
+	Services ServiceProvider
 	Hub      *logstream.Hub
 	DataDir  string
 	Logger   *slog.Logger
@@ -69,6 +77,7 @@ type Pipeline struct {
 	builder  ImageBuilder
 	deployer Deployer
 	tokens   TokenSource
+	services ServiceProvider
 	hub      *logstream.Hub
 	dataDir  string
 	log      *slog.Logger
@@ -92,7 +101,7 @@ func New(opts Options) *Pipeline {
 	}
 	return &Pipeline{
 		db: opts.DB, secrets: opts.Secrets, builder: opts.Builder, deployer: opts.Deployer,
-		tokens: opts.Tokens, hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
+		tokens: opts.Tokens, services: opts.Services, hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
 		root: opts.RootCtx, locks: make(map[string]*sync.Mutex),
 	}
 }
@@ -319,12 +328,35 @@ func (p *Pipeline) runDeployLocked(projectID, deploymentID string) {
 		p.failBuild(deploymentID, err)
 		return
 	}
+	var extraNetworks []string
+	if p.services != nil {
+		linked, err := p.services.HasLinks(ctx, projectID)
+		if err != nil {
+			p.failBuild(deploymentID, err)
+			return
+		}
+		if linked {
+			serviceEnv, err := p.services.EnvForProject(ctx, projectID)
+			if err != nil {
+				p.failBuild(deploymentID, err)
+				return
+			}
+			env = append(env, serviceEnv...)
+			network, err := p.services.EnsureInternalNetwork(ctx)
+			if err != nil {
+				p.failBuild(deploymentID, err)
+				return
+			}
+			extraNetworks = []string{network}
+		}
+	}
 	p.writeLog(projectID, deploymentID, "Deploying candidate for "+project.Slug)
 	_, err = p.deployer.Deploy(ctx, deploy.Request{
-		ProjectID:    projectID,
-		DeploymentID: deploymentID,
-		Env:          env,
-		RegistryAuth: p.registryAuth(ctx, project),
+		ProjectID:     projectID,
+		DeploymentID:  deploymentID,
+		Env:           env,
+		RegistryAuth:  p.registryAuth(ctx, project),
+		ExtraNetworks: extraNetworks,
 	})
 	if err != nil {
 		p.writeLog(projectID, deploymentID, "Deploy finished with error: "+err.Error())

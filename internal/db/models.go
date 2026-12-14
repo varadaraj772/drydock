@@ -25,6 +25,39 @@ const (
 	DeploySuperseded     = "SUPERSEDED"
 )
 
+// Supported optional database service engines.
+const (
+	ServicePostgres = "postgres"
+	ServiceRedis    = "redis"
+	ServiceMongoDB  = "mongodb"
+)
+
+// Service is an opt-in stateful database container managed outside the
+// blue/green application lifecycle.
+type Service struct {
+	ID            string
+	Name          string
+	Engine        string
+	Image         string
+	Username      string
+	PasswordEnc   []byte
+	DatabaseName  string
+	MemoryLimitMB int64
+	CPUCores      float64
+	PidsLimit     int64
+	ExposePort    bool
+	VolumeName    string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// AppServiceLink binds a service to an application.
+type AppServiceLink struct {
+	ProjectID string
+	ServiceID string
+	CreatedAt time.Time
+}
+
 // Project is a deployable application.
 type Project struct {
 	ID             string

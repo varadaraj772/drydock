@@ -8,7 +8,7 @@ import (
 )
 
 // TestMigrationsFromV1 builds a genuine version 1 database, applies the v2
-// backfill, then lets Open run the v3 auth migration.
+// backfill, then lets Open run the v3 auth and v4 service migrations.
 func TestMigrationsFromV1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "drydock.db")
 	raw, err := sql.Open("sqlite", path)
@@ -46,8 +46,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 3 {
-		t.Fatalf("schema version = %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -58,5 +58,11 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	if _, err := database.GetUserByEmail(context.Background(), "missing@example.com"); err == nil {
 		t.Fatal("user lookup should fail on empty database")
+	}
+	for _, table := range []string{"services", "app_service_links"} {
+		var name string
+		if err := database.Writer().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
+			t.Fatalf("missing migration table %s: %v", table, err)
+		}
 	}
 }

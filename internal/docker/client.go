@@ -37,6 +37,14 @@ const (
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
+// ErrNotFound is returned when a container is absent.
+var ErrNotFound = errors.New("docker: not found")
+
+// IsNotFound reports whether an error means the Docker object is absent.
+func IsNotFound(err error) bool {
+	return errors.Is(err, ErrNotFound) || errdefs.IsNotFound(err)
+}
+
 // Client is a thin wrapper over the Docker Engine SDK. It never executes a
 // shell command.
 type Client struct {
@@ -203,6 +211,15 @@ func (c *Client) CreateAndStart(ctx context.Context, spec ContainerSpec) (Contai
 	if err != nil {
 		return ContainerInfo{}, fmt.Errorf("docker: create container %s: %w", spec.Name, err)
 	}
+	for _, network := range spec.ExtraNetworks {
+		if network == "" || network == spec.NetworkName {
+			continue
+		}
+		if err := c.cli.NetworkConnect(ctx, network, resp.ID, nil); err != nil {
+			c.removeBestEffort(resp.ID)
+			return ContainerInfo{}, fmt.Errorf("docker: attach container %s to %s: %w", spec.Name, network, err)
+		}
+	}
 	startErr := c.cli.ContainerStart(ctx, resp.ID, container.StartOptions{})
 	if startErr != nil {
 		c.removeBestEffort(resp.ID)
@@ -246,6 +263,9 @@ func (c *Client) Inspect(ctx context.Context, id string) (ContainerInfo, error) 
 func (c *Client) inspect(ctx context.Context, id string, port nat.Port) (ContainerInfo, error) {
 	resp, err := c.cli.ContainerInspect(ctx, id)
 	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return ContainerInfo{}, ErrNotFound
+		}
 		return ContainerInfo{}, fmt.Errorf("docker: inspect container %s: %w", id, err)
 	}
 	info := ContainerInfo{ID: resp.ID, Name: resp.Name, Status: "", RestartCount: resp.RestartCount}
@@ -332,6 +352,7 @@ type ContainerSpec struct {
 	ContainerPort int
 	MemoryBytes   int64
 	NanoCPUs      int64
+	ExtraNetworks []string
 }
 
 func (s ContainerSpec) port() nat.Port {

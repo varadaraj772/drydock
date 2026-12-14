@@ -101,16 +101,17 @@ func (o Options) normalized() Options {
 // Request describes one deployment attempt. Env must contain decrypted runtime
 // variables only; build-time variables are not passed here.
 type Request struct {
-	ProjectID    string
-	DeploymentID string
-	ImageRef     string
-	CommitSHA    string
-	Host         string
-	Env          []string
-	Command      []string
-	RegistryAuth string
-	HealthMode   HealthMode
-	HealthPath   string
+	ProjectID     string
+	DeploymentID  string
+	ImageRef      string
+	CommitSHA     string
+	Host          string
+	Env           []string
+	Command       []string
+	RegistryAuth  string
+	HealthMode    HealthMode
+	HealthPath    string
+	ExtraNetworks []string
 }
 
 // Engine executes deployments.
@@ -242,6 +243,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		ContainerPort: build.ContainerPort,
 		MemoryBytes:   memory,
 		NanoCPUs:      cpus,
+		ExtraNetworks: req.ExtraNetworks,
 	})
 	if err != nil {
 		return e.fail(ctx, dep, "start candidate", err)

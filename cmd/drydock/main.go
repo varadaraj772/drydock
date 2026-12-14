@@ -39,6 +39,7 @@ Commands:
   doctor     Check the host, master key and Caddy socket
   export     Write drydock.toml topology and optional encrypted secrets
   restore    Reconcile drydock.toml into SQLite
+  service    Manage optional database services
   upgrade    Install a newer drydock release
   version    Print build information
   help       Show this help
@@ -84,6 +85,8 @@ func run(args []string) error {
 		return exportCmd(cfg, rest)
 	case "restore":
 		return restoreCmd(cfg, rest)
+	case "service":
+		return serviceCmd(cfg, rest)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", cmd)
 		fmt.Print(usage)

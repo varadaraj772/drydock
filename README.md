@@ -127,6 +127,27 @@ Verified at commit `de915a3`.
 | `drydock-linux-amd64` | 11,116,706 bytes (~10.6 MB) | |
 | `drydock-linux-arm64` | 10,551,458 bytes (~10.1 MB) | |
 
+## Optional database services
+
+Drydock can manage opt-in PostgreSQL, Redis and MongoDB containers alongside
+applications. Nothing is created until an operator adds a service. Services live
+on the internal `drydock-internal` bridge, use named volumes, and are never part
+of an application blue/green swap or 30-second rollback.
+
+```sh
+drydock service create --name primary --engine postgres --memory-mb 512
+drydock service create --name cache --engine redis --memory-mb 128
+drydock service link my-app primary
+drydock service backup primary --out primary.dump
+drydock service restore primary --in primary.dump
+```
+
+Linked applications receive in-memory `DATABASE_URL`, `REDIS_URL`, `MONGO_URI`
+and discrete host, port, user, password and database variables on their next
+container creation. Initial credential variables only initialize an empty data
+directory on first boot. Persistent volumes are retained on delete unless
+`--delete-volume` or `--force` is supplied.
+
 ## CLI
 
 ```text
@@ -134,6 +155,7 @@ drydock serve [daemon flags]     Run the daemon
 drydock doctor                   Check the host, key, database and Caddy socket
 drydock export [flags]           Write drydock.toml and optional encrypted bundle
 drydock restore [flags]          Reconcile drydock.toml into SQLite
+drydock service <command>        Manage optional database services
 drydock upgrade [flags]          Install a newer GitHub release
 drydock version                  Print build information
 drydock help                     Show help
