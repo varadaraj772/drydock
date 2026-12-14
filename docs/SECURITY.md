@@ -16,10 +16,13 @@ separate kernel.
 - The AES-256 master key at `/etc/drydock/master.key`
 - Project environment variables and build-time variables
 - GitHub App private key, webhook secret and client secret
+- Per-project GitHub webhook secrets
+- Registry passwords and notification webhook URLs
+- Optional database add-on passwords
 - Session tokens and password hashes
 - Deployed application images, containers and logs
 - The Docker socket and Caddy admin socket
-- The SQLite database and declarative topology mirror
+- The SQLite database, SQLite snapshots and declarative topology mirror
 
 ## Trust boundaries
 
@@ -65,8 +68,9 @@ Docker patched.
 - Login failures are rate limited by client address and email.
 - Every project route and log stream checks administrator role or explicit
   project membership.
-- Administrative routes for GitHub, garbage collection and state restore are
-  restricted to administrators.
+- Administrative routes for GitHub, registries, notifications, Compose import,
+  domain checks, garbage collection and state restore are restricted to
+  administrators.
 
 ## Secrets
 
@@ -75,7 +79,8 @@ Docker patched.
   data. Moving ciphertext between records fails authentication.
 - The 32-byte master key is created with mode `0600` in a `0700` directory.
   The installer also enforces ownership by `drydock`.
-- Environment variables, GitHub App credentials and instance secrets are
+- Environment variables, GitHub App credentials, per-project webhook secrets,
+  registry passwords, notification URLs and database add-on passwords are
   encrypted at rest in SQLite.
 - Build-time variables are passed only to the builder. Runtime variables are
   decrypted at container creation and injected through `container.Config.Env`.
@@ -90,7 +95,8 @@ before persistence or SSE broadcast. The redactor:
 - handles secrets split across write boundaries
 - redacts raw values
 - redacts base64 variants and URL-encoded variants
-- covers project variables, GitHub App credentials and instance secrets
+- covers project variables, GitHub App credentials, per-project webhook
+  secrets, registry passwords, notification URLs and database add-on passwords
 
 Redaction is best effort against transformed or fragmented secrets chosen by an
 attacker who controls application code. Do not print secrets deliberately.
@@ -104,12 +110,19 @@ Each project receives a dedicated Docker bridge network named
 - drop all Linux capabilities with `CapDrop: ["ALL"]`
 - set `SecurityOpt: ["no-new-privileges"]`
 - receive explicit memory, memory-swap and NanoCPU limits
+- receive an optional PID limit when `pids_limit` is configured
 - publish an ephemeral port only on `127.0.0.1`
 - disable automatic restart so crashes are visible to the deploy supervisor
 - carry managed-by, project and deployment labels
 
 These controls reduce blast radius but do not replace kernel isolation or a VM
 boundary. Containers on the same project network can reach each other.
+
+Optional database add-ons are separate long-lived containers on the
+`drydock-internal` bridge. They use named volumes, encrypted credentials,
+explicit resource caps and an optional loopback-only published port. They are
+not part of an application blue/green swap. Deleting a service keeps its volume
+unless `--delete-volume` or `--force` is supplied.
 
 ## Release safety
 
@@ -120,17 +133,23 @@ boundary. Containers on the same project network can reach each other.
 - The previous container remains running during a 30-second stability window.
 - A non-zero exit, restart loop, OOM kill or inspect failure triggers a
   rollback to the previous upstream.
+- Rollback records `failure_reason`, `failure_exit_code` and
+  `failure_oom_killed` for diagnostics.
 - The last three deployment images are retained for rollback.
 
 ## Webhooks and CI
 
 - GitHub webhooks are verified with constant-time HMAC-SHA256 comparison against
-  the stored App webhook secret.
+  the stored App webhook secret or an encrypted per-project secret.
 - Delivery IDs are recorded in SQLite to reject replays.
-- Branch and installation checks run before a deployment is queued.
+- Branch filters and installation checks run before a deployment is queued.
+- Duplicate pushes for the same in-progress commit are coalesced.
 - CI build notifications use the same HMAC format and are verified before an
   image is deployed.
 - GHCR pulls use short-lived GitHub App installation tokens.
+- Registry image pulls may use encrypted per-registry credentials.
+- Outbound notification delivery is bounded, non-blocking and does not block a
+  deployment on a slow webhook.
 
 ## Build isolation
 
@@ -152,8 +171,13 @@ boundary. Containers on the same project network can reach each other.
   HTTP(S) URLs are stripped.
 - The optional secret bundle is encrypted with AES-256-GCM and written with
   mode `0600`.
-- Restoring a bundle on another server requires the original master key. Lose
-  the master key and the encrypted secrets cannot be recovered.
+- `drydock backup` creates an online SQLite snapshot with `VACUUM INTO` and
+  mode `0600`. Snapshot restore validates with `PRAGMA integrity_check` before
+  replacing the database.
+- Restoring a database or secret bundle on another server requires the original
+  master key. Lose the master key and the encrypted secrets cannot be
+  recovered.
+- Stop `drydockd` before replacing the live SQLite database from a snapshot.
 
 ## Residual risks
 
@@ -165,6 +189,10 @@ boundary. Containers on the same project network can reach each other.
   or splits in unanticipated ways.
 - Caddy, Docker and the host kernel must be patched independently.
 - Single-server deployments have no built-in high availability.
+- Optional database add-ons are single-node containers, not replicated or
+  managed database services.
+- Notification webhooks send deployment metadata to third-party endpoints
+  selected by an administrator.
 
 ## Reporting a vulnerability
 

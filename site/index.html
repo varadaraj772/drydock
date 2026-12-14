@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Drydock: Single-Node Self-Hosted PaaS in Go (~19 MB RAM)</title>
-  <meta name="description" content="Drydock is a lightweight single-node self-hosted PaaS written in Go (~19 MB idle RAM) with zero-downtime blue/green deploys, 30-second automatic crash rollback, Caddy Unix socket routing, and AES-256-GCM encrypted secrets.">
+  <meta name="description" content="Drydock is a lightweight single-node self-hosted PaaS written in Go (~19 MB idle RAM) with zero-downtime blue/green deploys, automatic rollback, optional Postgres, Redis and MongoDB add-ons, prebuilt image deploys, Caddy Unix socket routing and AES-256-GCM encrypted secrets.">
   <meta name="keywords" content="Drydock, self-hosted PaaS, Coolify alternative, Dokploy alternative, Docker PaaS, Caddy reverse proxy, lightweight PaaS, single binary PaaS, VPS deployment">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://drydock.varada.me/">
@@ -14,11 +14,11 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Drydock">
   <meta property="og:title" content="Drydock: Single-Node Self-Hosted PaaS in Go (~19 MB RAM)">
-  <meta property="og:description" content="Drydock is a lightweight single-node self-hosted PaaS written in Go (~19 MB idle RAM) with zero-downtime blue/green deploys, 30-second automatic crash rollback, Caddy Unix socket routing, and AES-256-GCM encrypted secrets.">
+  <meta property="og:description" content="Drydock is a lightweight single-node self-hosted PaaS written in Go (~19 MB idle RAM) with zero-downtime blue/green deploys, automatic rollback, optional database add-ons, prebuilt image deploys, Caddy Unix socket routing and AES-256-GCM encrypted secrets.">
   <meta property="og:url" content="https://drydock.varada.me/">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Drydock: Single-Node Self-Hosted PaaS in Go (~19 MB RAM)">
-  <meta name="twitter:description" content="A single static Go binary for Docker and Caddy. ~19 MB idle RAM, embedded SQLite, AES-256-GCM secrets, and automatic 30-second crash rollback.">
+  <meta name="twitter:description" content="A single static Go binary for Docker and Caddy. ~19 MB idle RAM, embedded SQLite, AES-256-GCM secrets, automatic rollback and optional database add-ons.">
 
   <!-- GEO / AEO / LLMO Structured Data (SoftwareApplication + FAQPage) -->
   <script type="application/ld+json">
@@ -30,11 +30,11 @@
         "name": "Drydock",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux",
-        "softwareVersion": "0.1.0",
+        "softwareVersion": "0.2.0",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://drydock.varada.me/",
         "codeRepository": "https://github.com/varadaraj772/drydock",
-        "downloadUrl": "https://github.com/varadaraj772/drydock/releases/tag/v0.1.0",
+        "downloadUrl": "https://github.com/varadaraj772/drydock/releases/tag/v0.2.0",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -70,6 +70,22 @@
           },
           {
             "@type": "Question",
+            "name": "Can Drydock deploy an existing container image?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. drydock deploy-image runs a prebuilt OCI image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do database add-ons and Compose import work?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Database services are opt-in Postgres, Redis or MongoDB containers on the internal bridge with named volumes and encrypted credentials. drydock import previews a Compose migration and classifies database images as add-ons. Nothing is created until apply is supplied."
+            }
+          },
+          {
+            "@type": "Question",
             "name": "How does Drydock compare to Coolify and Dokploy on small VPS nodes?",
             "acceptedAnswer": {
               "@type": "Answer",
@@ -85,7 +101,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
   <script src="https://cdn.jsdelivr.net/npm/lucide@0.469.0/dist/umd/lucide.min.js"></script>
   <script>
     tailwind.config = {
@@ -126,7 +142,7 @@
         <polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/>
       </svg>
       <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
-      <span class="text-xs text-zinc-500 ml-1">v0.1.0</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.2.0</span>
     </a>
 
     <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400">
@@ -160,7 +176,7 @@
       </h1>
 
       <p class="mt-6 text-base sm:text-lg text-zinc-400 leading-relaxed max-w-2xl">
-        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, and automatic 30-second crash rollbacks, with no Postgres, Redis, or message queues to babysit.
+        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, automatic 30-second crash rollbacks, optional database add-ons and prebuilt image deploys, with no Postgres or Redis control plane to babysit.
       </p>
     </section>
 
@@ -237,7 +253,7 @@
             <span class="text-xs font-medium text-amber-300">Step 03</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-1.5">Connect GitHub &amp; push</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Register the prefilled GitHub App, import a repository, and push to main. Drydock builds the image, runs readiness checks, and switches the Caddy upstream.
+              Register the prefilled GitHub App, import a repository, and push to main. Drydock builds the image, runs readiness checks, and switches the Caddy upstream. Prebuilt registry images and Compose imports use the same release path.
             </p>
           </div>
           <div class="mt-4 bg-[#0C0D0F] border border-zinc-800 rounded px-3 py-2 font-mono text-xs text-zinc-300 overflow-x-auto">
@@ -279,7 +295,7 @@
           </p>
         </div>
 
-        <div>
+        <div class="pb-8 border-b border-zinc-800/80">
           <div class="flex items-baseline justify-between">
             <h3 class="text-base font-medium text-zinc-100">3-tier builds without brittle templates</h3>
             <span class="text-xs text-zinc-500">Flexible build pipeline</span>
@@ -288,159 +304,100 @@
             Deploy repositories using an existing <code class="font-mono text-xs text-zinc-300">Dockerfile</code>, zero-config Railpack detection (Next.js, Vite, Go, Rust, Python, Bun), or a generated GitHub Actions workflow that builds remotely and pushes to GHCR so small VPS nodes never stall under build CPU load.
           </p>
         </div>
+
+        <div>
+          <div class="flex items-baseline justify-between">
+            <h3 class="text-base font-medium text-zinc-100">Operations built into the same binary</h3>
+            <span class="text-xs text-zinc-500">Day-two controls</span>
+          </div>
+          <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
+            Resource caps, SQLite snapshots, host diagnostics, domain DNS/TLS checks, outbound deployment notifications, optional database add-ons, a stdio MCP server and Compose import all ship in the same static binary. No sidecar control plane is required.
+          </p>
+        </div>
       </div>
     </section>
 
-    <!-- Verified Engineering Telemetry & Test Coverage (v0.1.0 / de915a3) -->
+    <!-- Verification -->
     <section id="verification" class="mt-16 border-t border-zinc-800/80 pt-12">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.1.0 (de915a3)</p>
-          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Tested under race detection, shipped with checksums.</h2>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.2.0</p>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Race-tested, vetted and built from source.</h2>
         </div>
-        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
-          <span>Inspect v0.1.0 release assets</span>
+        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.2.0" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
+          <span>Inspect v0.2.0 release assets</span>
           <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i>
         </a>
       </div>
 
-      <!-- 4 Headline Proof Metrics -->
       <div class="mt-8 grid grid-cols-2 lg:grid-cols-4 gap-4 tabular">
         <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <div class="flex items-center justify-between text-xs text-zinc-500">
-            <span>Test Suite</span>
-            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i>
-          </div>
-          <div class="mt-2 text-2xl font-semibold text-zinc-50">118 / 118</div>
-          <p class="mt-1 text-xs text-zinc-400">Top-level tests (160 subtests) across 15/15 packages</p>
-        </div>
-
-        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <div class="flex items-center justify-between text-xs text-zinc-500">
-            <span>Concurrency</span>
+            <span>Race Suite</span>
             <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-400"></i>
           </div>
           <div class="mt-2 text-2xl font-semibold text-zinc-50">0 Races</div>
-          <p class="mt-1 text-xs text-zinc-400">Verified with <code class="font-mono text-zinc-300">go test -race ./...</code> &amp; <code class="font-mono text-zinc-300">go vet</code></p>
+          <p class="mt-1 text-xs text-zinc-400"><code class="font-mono text-zinc-300">go test -race -count=1 ./...</code></p>
         </div>
 
         <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <div class="flex items-center justify-between text-xs text-zinc-500">
-            <span>Daemon Binary</span>
+            <span>Static Analysis</span>
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-400"></i>
+          </div>
+          <div class="mt-2 text-2xl font-semibold text-zinc-50">Clean</div>
+          <p class="mt-1 text-xs text-zinc-400"><code class="font-mono text-zinc-300">go vet ./...</code></p>
+        </div>
+
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span>Production Builds</span>
             <i data-lucide="cpu" class="w-3.5 h-3.5 text-amber-300"></i>
           </div>
-          <div class="mt-2 text-2xl font-semibold text-zinc-50">13.3 MB</div>
-          <p class="mt-1 text-xs text-zinc-400">Static <code class="font-mono text-zinc-300">linux-amd64</code> binary including 651 KB embedded UI</p>
+          <div class="mt-2 text-2xl font-semibold text-zinc-50">Static</div>
+          <p class="mt-1 text-xs text-zinc-400"><code class="font-mono text-zinc-300">make build</code> and <code class="font-mono text-zinc-300">npm run build</code></p>
         </div>
 
         <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <div class="flex items-center justify-between text-xs text-zinc-500">
-            <span>Codebase Ratio</span>
-            <i data-lucide="file-code-2" class="w-3.5 h-3.5 text-amber-300"></i>
+            <span>Live Integrations</span>
+            <i data-lucide="server" class="w-3.5 h-3.5 text-amber-300"></i>
           </div>
-          <div class="mt-2 text-2xl font-semibold text-zinc-50">10.5k / 5.0k</div>
-          <p class="mt-1 text-xs text-zinc-400">10,585 lines of Go source &amp; 5,037 lines of test code</p>
+          <div class="mt-2 text-2xl font-semibold text-zinc-50">Docker + Caddy</div>
+          <p class="mt-1 text-xs text-zinc-400">Tagged integration suites for runtime and proxy behavior</p>
         </div>
       </div>
 
-      <!-- Package Coverage & SHA-256 Checksum Matrix -->
       <div class="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <!-- Tested Packages Breakdown -->
-        <div class="lg:col-span-6 bg-[#111215] border border-zinc-800 rounded-lg p-5">
+        <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg p-5">
           <div class="flex items-center justify-between border-b border-zinc-800 pb-3 text-xs">
-            <span class="font-medium text-zinc-200">Core Package Test Coverage</span>
-            <span class="text-emerald-400">15/15 packages passing</span>
+            <span class="font-medium text-zinc-200">Covered in v0.2.0</span>
+            <span class="text-emerald-400">Unit, integration and race coverage</span>
           </div>
-          <div class="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs tabular">
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/db</code>
-              <span class="text-emerald-400 font-medium">19</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/api</code>
-              <span class="text-emerald-400 font-medium">15</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/deploy</code>
-              <span class="text-emerald-400 font-medium">11</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/redact</code>
-              <span class="text-emerald-400 font-medium">10</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/caddy</code>
-              <span class="text-emerald-400 font-medium">8</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/secrets</code>
-              <span class="text-emerald-400 font-medium">8</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/state</code>
-              <span class="text-emerald-400 font-medium">8</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/crypto</code>
-              <span class="text-emerald-400 font-medium">7</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/docker</code>
-              <span class="text-emerald-400 font-medium">6</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/gc</code>
-              <span class="text-emerald-400 font-medium">6</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">internal/github</code>
-              <span class="text-emerald-400 font-medium">6</span>
-            </div>
-            <div class="flex items-center justify-between bg-[#0C0D0F] border border-zinc-800/80 rounded px-2.5 py-1.5">
-              <code class="font-mono text-zinc-300">builder + pipeline</code>
-              <span class="text-emerald-400 font-medium">8</span>
-            </div>
+          <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs text-zinc-400">
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>Blue/green cutovers, readiness gates and rollback diagnostics</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>SQLite snapshots, TOML export and encrypted secret bundles</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>Optional Postgres, Redis and MongoDB add-ons</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>Prebuilt image deploys and encrypted registry pulls</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>Discord, Slack, Telegram and generic notifications</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>DNS, port, Caddy and TLS domain checks</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>MCP stdio tools with strict secret redaction</span></div>
+            <div class="flex items-start gap-2"><i data-lucide="check" class="mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400"></i><span>Compose preview and explicit apply</span></div>
           </div>
-          <p class="mt-3 text-[11px] text-zinc-500">
-            Plus <code class="font-mono text-zinc-400">internal/config</code> (3) and <code class="font-mono text-zinc-400">cmd/drydock</code> (3), for 118 top-level tests total.
-          </p>
         </div>
 
-        <!-- Published v0.1.0 Binary Artifacts & SHA-256 -->
-        <div class="lg:col-span-6 bg-[#111215] border border-zinc-800 rounded-lg p-5">
+        <div class="lg:col-span-5 bg-[#111215] border border-zinc-800 rounded-lg p-5">
           <div class="flex items-center justify-between border-b border-zinc-800 pb-3 text-xs">
-            <span class="font-medium text-zinc-200">Published v0.1.0 Release Binaries</span>
-            <a href="https://github.com/varadaraj772/drydock/releases/download/v0.1.0/checksums.txt" target="_blank" rel="noopener noreferrer" class="text-zinc-400 hover:text-amber-300 transition-colors">checksums.txt</a>
+            <span class="font-medium text-zinc-200">Operational surfaces</span>
+            <a href="https://github.com/varadaraj772/drydock" target="_blank" rel="noopener noreferrer" class="text-zinc-400 hover:text-amber-300 transition-colors">Source</a>
           </div>
-          <div class="mt-3 space-y-2.5 text-xs tabular">
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div class="flex items-center gap-2">
-                <code class="font-mono text-zinc-200">drydockd-linux-amd64</code>
-                <span class="text-zinc-500">13.3 MB</span>
-              </div>
-              <code class="font-mono text-[11px] text-zinc-500 truncate">sha256:81dbaef6390d...16ffdcaa4</code>
-            </div>
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div class="flex items-center gap-2">
-                <code class="font-mono text-zinc-200">drydockd-linux-arm64</code>
-                <span class="text-zinc-500">12.6 MB</span>
-              </div>
-              <code class="font-mono text-[11px] text-zinc-500 truncate">sha256:befdbacd77a5...56e1e6560c</code>
-            </div>
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div class="flex items-center gap-2">
-                <code class="font-mono text-zinc-200">drydock-linux-amd64</code>
-                <span class="text-zinc-500">10.6 MB</span>
-              </div>
-              <code class="font-mono text-[11px] text-zinc-500 truncate">sha256:7edf2dfdd1f5...4a74673c</code>
-            </div>
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-              <div class="flex items-center gap-2">
-                <code class="font-mono text-zinc-200">drydock-linux-arm64</code>
-                <span class="text-zinc-500">10.1 MB</span>
-              </div>
-              <code class="font-mono text-[11px] text-zinc-500 truncate">sha256:194515a816b5...09d094dc4</code>
-            </div>
+          <div class="mt-3 space-y-2 font-mono text-xs text-zinc-300">
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock doctor --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup --out backup.db</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy-image app --image ref</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock domain check app.example.com</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock import compose.yml --apply</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock mcp</div>
           </div>
         </div>
       </div>
@@ -454,7 +411,7 @@
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Supported Workloads</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">What you can ship on Drydock.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Zero-config detection or any custom Dockerfile</p>
+        <p class="text-xs text-zinc-500">Zero-config detection, Dockerfiles, prebuilt images or Compose</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -504,12 +461,12 @@
 
         <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <div class="flex items-center justify-between text-xs text-zinc-500">
-            <span class="font-medium">SQLite-Backed Apps</span>
-            <span class="text-amber-300">Persistent Volume</span>
+            <span class="font-medium">Stateful Apps</span>
+            <span class="text-amber-300">Optional Add-Ons</span>
           </div>
-          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">PocketBase, Datasette &amp; Go + SQLite</h3>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">PostgreSQL, Redis &amp; MongoDB</h3>
           <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-            Mount host directories cleanly across container revisions so single-file SQLite apps deploy safely on a $5 VPS without external DB costs.
+            Create opt-in database containers on the internal bridge with encrypted credentials, named volumes, resource caps and native logical backups.
           </p>
         </div>
 
@@ -523,47 +480,73 @@
             Offload compilation to GitHub Actions via Drydock's generated workflow and pull prebuilt images from GHCR with near-zero VPS CPU spike.
           </p>
         </div>
+
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">Prebuilt OCI Images</span>
+            <span class="text-emerald-400">Registry Pull</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">Any registry image, same release path</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            Deploy an existing image with <code class="font-mono text-zinc-300">drydock deploy-image</code>. Registry credentials stay encrypted and pulls use the same readiness and rollback gates.
+          </p>
+        </div>
       </div>
     </section>
 
-    <!-- Declarative State & CLI Section -->
+    <!-- Portable State & CLI Section -->
     <section id="config" class="mt-24 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start border-t border-zinc-800/80 pt-16">
       <div class="lg:col-span-5 space-y-4">
         <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Portable State</p>
         <h2 class="font-serif text-3xl text-zinc-50 leading-tight">
-          One file to back up or migrate your entire server.
+          One file for topology, one snapshot for data.
         </h2>
         <p class="text-sm text-zinc-400 leading-relaxed">
-          Export every project, domain route, health probe, and encrypted secret bundle into a single <code class="font-mono text-xs text-zinc-300">drydock.toml</code> snapshot. Restore onto a fresh VPS in seconds.
+          Export projects, routes, health probes and encrypted secret bundles to <code class="font-mono text-xs text-zinc-300">drydock.toml</code>. Use an online SQLite snapshot for the database itself. Both paths are built for a single-server migration.
         </p>
         <div class="pt-2 space-y-2 font-mono text-xs text-zinc-300">
-          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock doctor</div>
+          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock doctor --json</div>
           <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock export --out drydock.toml</div>
-          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock restore --in drydock.toml</div>
+          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock backup --out drydock-backup.db</div>
+          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock restore --snapshot drydock-backup.db</div>
         </div>
+        <p class="text-xs leading-5 text-zinc-500">
+          Stop <code class="font-mono text-zinc-400">drydockd</code> before restoring a snapshot. Keep the master key separate from the database and the snapshot.
+        </p>
       </div>
 
       <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg overflow-hidden">
         <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
           <code class="font-mono text-zinc-300">drydock.toml</code>
-          <span>SQLite WAL Snapshot</span>
+          <span>Format version 1 &middot; schema v6</span>
         </div>
         <pre class="p-5 font-mono text-xs leading-6 text-zinc-300 overflow-x-auto"><code><span class="text-zinc-500"># Generated by drydock export</span>
-version = <span class="text-amber-300">"0.1.0"</span>
+format_version = <span class="text-emerald-400">1</span>
 
 [[projects]]
+id = <span class="text-amber-300">"prj_..."</span>
 name = <span class="text-amber-300">"billing-api"</span>
-repo = <span class="text-amber-300">"acme/billing-api"</span>
+slug = <span class="text-amber-300">"billing-api"</span>
+repo_url = <span class="text-amber-300">"https://github.com/acme/billing-api.git"</span>
+repo_full_name = <span class="text-amber-300">"acme/billing-api"</span>
 branch = <span class="text-amber-300">"main"</span>
-build_mode = <span class="text-amber-300">"remote_ci"</span>
-domain = <span class="text-amber-300">"api.acme.dev"</span>
-container_port = <span class="text-emerald-400">8080</span>
-health_path = <span class="text-amber-300">"/healthz"</span>
-stability_window_sec = <span class="text-emerald-400">30</span>
+auto_deploy = <span class="text-emerald-400">true</span>
 
-[projects.secrets_encrypted]
-DATABASE_URL = <span class="text-zinc-500">"enc:v1:aes256gcm:9f82c1..."</span>
-STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span></code></pre>
+[projects.build]
+mode = <span class="text-amber-300">"remote"</span>
+health_path = <span class="text-amber-300">"/healthz"</span>
+container_port = <span class="text-emerald-400">8080</span>
+memory_limit_mb = <span class="text-emerald-400">512</span>
+cpu_cores = <span class="text-emerald-400">1.0</span>
+pids_limit = <span class="text-emerald-400">0</span>
+build_memory_limit_mb = <span class="text-emerald-400">768</span>
+
+[projects.route]
+host = <span class="text-amber-300">"api.acme.dev"</span>
+
+[[projects.env]]
+key = <span class="text-amber-300">"DATABASE_URL"</span>
+build_time = <span class="text-emerald-400">false</span></code></pre>
       </div>
     </section>
 
@@ -664,7 +647,7 @@ STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span><
             </tr>
             <tr>
               <td class="py-3.5 px-4 text-zinc-300 font-medium">Post-Cutover Crash Rollback</td>
-              <td class="py-3.5 px-4 text-emerald-400 bg-amber-300/5">Automatic (30s watch)</td>
+              <td class="py-3.5 px-4 text-emerald-400 bg-amber-300/5">Automatic (30s watch + diagnostics)</td>
               <td class="py-3.5 px-4 text-zinc-500">Manual redeploy</td>
               <td class="py-3.5 px-4 text-zinc-500">Manual redeploy</td>
               <td class="py-3.5 px-4 text-zinc-500">Pre-cutover check only</td>
@@ -695,8 +678,40 @@ STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span><
               <td class="py-3.5 px-4 text-zinc-400">Shared Swarm overlay</td>
             </tr>
             <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Optional Database Add-Ons</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Postgres, Redis, MongoDB</td>
+              <td class="py-3.5 px-4 text-zinc-400">Managed database services</td>
+              <td class="py-3.5 px-4 text-zinc-400">Managed database services</td>
+              <td class="py-3.5 px-4 text-zinc-400">Plugin ecosystem</td>
+              <td class="py-3.5 px-4 text-zinc-400">One-click apps</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Prebuilt Image Deploys</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in, encrypted registry auth</td>
+              <td class="py-3.5 px-4 text-zinc-400">External registry pull</td>
+              <td class="py-3.5 px-4 text-zinc-400">External registry pull</td>
+              <td class="py-3.5 px-4 text-zinc-400">Docker image deploy</td>
+              <td class="py-3.5 px-4 text-zinc-400">Image deploy</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Deployment Notifications</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Discord, Slack, Telegram, JSON</td>
+              <td class="py-3.5 px-4 text-zinc-400">Integrations</td>
+              <td class="py-3.5 px-4 text-zinc-400">Integrations</td>
+              <td class="py-3.5 px-4 text-zinc-400">Plugins</td>
+              <td class="py-3.5 px-4 text-zinc-400">Webhooks</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Domain Pre-Flight</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">DNS, ports, Caddy, TLS</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
+            </tr>
+            <tr>
               <td class="py-3.5 px-4 text-zinc-300 font-medium">Portable Server Snapshot</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Single <code class="font-mono text-xs">drydock.toml</code></td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5"><code class="font-mono text-xs">drydock.toml</code> + SQLite snapshot</td>
               <td class="py-3.5 px-4 text-zinc-400">Postgres dump + S3</td>
               <td class="py-3.5 px-4 text-zinc-400">Postgres dump</td>
               <td class="py-3.5 px-4 text-zinc-400">Directory tarballs</td>
@@ -730,10 +745,10 @@ STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span><
           </div>
 
           <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-            <span class="text-xs font-medium text-amber-300">02 &middot; Stateless workloads</span>
-            <h3 class="text-sm font-medium text-zinc-100 mt-2">No 1-click managed databases</h3>
+            <span class="text-xs font-medium text-amber-300">02 &middot; Single-node add-ons</span>
+            <h3 class="text-sm font-medium text-zinc-100 mt-2">No replicated database service</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Designed for stateless web apps, APIs, and workers. Run SQLite on a mounted volume or use external managed Postgres/Redis instead of stateful blue/green swaps.
+              Optional Postgres, Redis and MongoDB add-ons are single-node containers with named volumes and logical backups. They are not replicated or managed database services.
             </p>
           </div>
 
@@ -749,7 +764,7 @@ STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span><
             <span class="text-xs font-medium text-amber-300">04 &middot; GitHub-first pipeline</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-2">GitHub Apps &amp; GHCR native</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.1.0.
+              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.2.0.
             </p>
           </div>
         </div>
@@ -781,7 +796,21 @@ STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span><
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">How does Drydock store secrets with AES-256-GCM?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Environment variables and credentials are encrypted at rest with AES-256-GCM using a local master key, injected into container memory only when needed, and redacted from build and runtime log streams before persistence or SSE broadcast.
+            Environment variables, registry passwords, notification URLs, per-project webhook secrets and add-on credentials are encrypted at rest with AES-256-GCM using a local master key. Values are injected into container memory only when needed and redacted from build and runtime log streams before persistence or SSE broadcast.
+          </p>
+        </article>
+
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">Can Drydock deploy an existing container image?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            Yes. <code class="font-mono text-zinc-300">drydock deploy-image app --image registry.example.com/team/app:1.4.0</code> runs a prebuilt image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project.
+          </p>
+        </article>
+
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">How do database add-ons and Compose import work?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            Database services are opt-in Postgres, Redis or MongoDB containers on the internal bridge with named volumes and encrypted credentials. <code class="font-mono text-zinc-300">drydock import compose.yml</code> previews a Compose migration and classifies database images as add-ons. Nothing is created until <code class="font-mono text-zinc-300">--apply</code> is supplied.
           </p>
         </article>
 
@@ -801,7 +830,7 @@ STRIPE_SECRET = <span class="text-zinc-500">"enc:v1:aes256gcm:3a10e4..."</span><
           Ready to reclaim your VPS memory?
         </h2>
         <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
-          Install Drydock v0.1.0 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
+          Install Drydock v0.2.0 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3 shrink-0">

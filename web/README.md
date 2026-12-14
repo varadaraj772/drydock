@@ -28,8 +28,12 @@ npm run build   # writes web/dist
 
 - Setup wizard and login
 - Project list with current release status
-- Project detail with deploy, workflow download, deployment history, live SSE
-  logs, rollback, environment variables, domains and build configuration
+- Project detail with deploy, image deploy, workflow download, deployment
+  history, failure diagnostics, live SSE logs, rollback, environment variables,
+  domain checks, resource caps and push webhook settings
+- Compose import with preview and explicit apply
 - GitHub App connection, installation and repository browser
+- Database services with lifecycle, app links, backup and restore
 - System & GC with garbage collection and TOML export/restore
-- Settings with account and instance details
+- Settings with account, instance, registry credentials and notification
+  targets

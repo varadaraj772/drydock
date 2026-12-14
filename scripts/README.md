@@ -21,7 +21,7 @@ It performs these steps:
 - configures `caddy.service` and `drydockd.service`
 - prints the one-time setup URL from `/var/lib/drydock/setup-token`
 
-Pin a release with `DRYDOCK_VERSION=v0.1.0`. The Caddy version can be overridden
+Pin a release with `DRYDOCK_VERSION=v0.2.0`. The Caddy version can be overridden
 with `CADDY_VERSION`, but a matching `CADDY_SHA256` is required unless the
 default pinned version is used.
 

@@ -200,7 +200,59 @@ Wait for both services, then confirm:
 - Caddy routes survive the restart
 - `curl -fsS http://127.0.0.1:8080/healthz` still reports healthy
 
-## 10. Cleanup
+## 10. Verify v0.2 operational surfaces
+
+Run the CLI checks:
+
+```sh
+sudo drydock doctor --json
+sudo drydock backup --out /tmp/drydock-smoke.db
+sudo drydock domain check drydock.example.com --json
+printf 'services:\n  web:\n    image: nginx:1.27\n    ports: ["8080:80"]\n' > /tmp/drydock-compose.yml
+sudo drydock import /tmp/drydock-compose.yml --json
+```
+
+Confirm:
+
+- doctor reports Docker, Caddy, SQLite, master key and data directory checks
+- the SQLite snapshot exists with mode `600`
+- the domain report includes DNS, ports, Caddy and TLS fields
+- the Compose preview lists the application and does not print environment values
+- `drydock import` defaults to a dry run and requires `--apply` to create state
+
+Verify optional database services:
+
+```sh
+sudo drydock service create --name smoke-db --engine postgres --memory-mb 256
+sudo drydock service backup smoke-db --out /tmp/smoke-db.dump
+sudo drydock service restore smoke-db --in /tmp/smoke-db.dump
+sudo drydock service delete smoke-db
+```
+
+Confirm the service runs on `drydock-internal`, the backup and restore complete,
+and delete keeps the volume unless `--delete-volume` is supplied.
+
+Verify notifications and image deploys from the dashboard:
+
+1. Add a generic or Slack webhook target in Settings and send a test
+   notification.
+2. Create an image project or use the project source panel to switch to a
+   prebuilt image.
+3. Deploy an image and confirm the event is delivered after the deployment
+   reaches `ACTIVE`.
+
+Verify MCP over stdio:
+
+```sh
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  | sudo drydock mcp
+```
+
+Confirm the response lists the ten tools and does not contain secret values.
+
+## 11. Cleanup
 
 If this is a disposable test VPS:
 
