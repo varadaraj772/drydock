@@ -218,8 +218,8 @@ var migrations = [][]string{
 		`ALTER TABLE projects ADD COLUMN previous_healthy_commit_sha TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE projects ADD COLUMN previous_healthy_config TEXT NOT NULL DEFAULT ''`,
 	},
-	// 6: prebuilt OCI image sources, encrypted registry credentials and
-	// outbound notification targets
+	// 6: prebuilt OCI image sources, registry credentials, notifications,
+	// per-app runtime caps, webhook overrides and failure diagnostics
 	{
 		`ALTER TABLE projects ADD COLUMN source_type TEXT NOT NULL DEFAULT 'git'`,
 		`ALTER TABLE projects ADD COLUMN image_ref TEXT NOT NULL DEFAULT ''`,
@@ -243,6 +243,16 @@ var migrations = [][]string{
 			created_at      TEXT NOT NULL,
 			updated_at      TEXT NOT NULL
 		)`,
+		`ALTER TABLE project_build_configs ADD COLUMN memory_limit_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE project_build_configs ADD COLUMN cpu_cores REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE project_build_configs ADD COLUMN pids_limit INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE project_build_configs SET memory_limit_mb = memory_bytes / 1048576 WHERE memory_limit_mb = 0`,
+		`UPDATE project_build_configs SET cpu_cores = nano_cpus / 1000000000.0 WHERE cpu_cores = 0`,
+		`ALTER TABLE projects ADD COLUMN webhook_branch TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN webhook_secret_enc BLOB`,
+		`ALTER TABLE deployments ADD COLUMN failure_reason TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE deployments ADD COLUMN failure_exit_code INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE deployments ADD COLUMN failure_oom_killed INTEGER NOT NULL DEFAULT 0`,
 	},
 }
 

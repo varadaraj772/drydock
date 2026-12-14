@@ -1,9 +1,10 @@
 # Drydock
 
 Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
-builds applications from a GitHub repository, runs them in hardened Docker
-containers, routes traffic through Caddy, and gives you a dashboard for
-releases, logs and rollback.
+builds applications from a Git repository or deploys a prebuilt OCI image, runs
+them in hardened Docker containers, routes traffic through Caddy, and gives you
+a dashboard for releases, logs, rollback, optional database services and
+outbound notifications.
 
 The daemon is one static Go binary with the React dashboard embedded. There is
 no Postgres, Redis, Node, PHP or JVM runtime on the host. The measured idle
@@ -14,7 +15,8 @@ curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/i
 ```
 
 The installer prints a one-time setup URL. Create the administrator, connect a
-GitHub App, import a repository and deploy.
+GitHub App, import a repository and deploy. Prebuilt images and Compose files
+are also supported.
 
 ## Why Drydock
 
@@ -25,11 +27,12 @@ GitHub App, import a repository and deploy.
   PHP or JVM runtime. Docker and Caddy are the only host services.
 - **Secret safe:** AES-256-GCM at rest, build-time and runtime variables kept
   separate, and streaming log redaction before persistence or SSE.
-- **Recoverable:** health-gated blue/green swaps, automatic rollback on early
-  crashes, retained rollback images and deterministic topology export.
-- **Zero-config builds:** Dockerfile, Railpack auto-detection, or explicit
-  command overrides. Remote GitHub Actions builds are the default for small
-  VPS instances.
+- **Recoverable:** readiness-gated swaps, automatic rollback on early crashes,
+  retained rollback images, SQLite snapshots and deterministic topology export.
+- **Operable:** per-app resource caps, host diagnostics, log rotation, domain
+  pre-flight checks and a stdio MCP server.
+- **Flexible:** Git builds, remote CI, prebuilt registry images and Compose
+  import, with optional Postgres, Redis and MongoDB add-ons.
 
 ## Requirements
 
@@ -48,20 +51,21 @@ GitHub App, import a repository and deploy.
    curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
    ```
 
-   Pin a release or choose a custom repository if needed:
+   Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.1.0 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.2.0 sudo -E sh scripts/install.sh
    ```
 
 2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
    the administrator account.
 
 3. Open **GitHub**, create the prefilled GitHub App, install it on your
-   account, then load repositories and import one.
+   account, then load repositories and import one. If you only deploy prebuilt
+   images, you can skip the GitHub App and create an image project directly.
 
-4. Set the route hostname, container port and health path. Choose remote CI or
-   local builds.
+4. Set the route hostname, container port and health path. Choose remote CI,
+   local builds or a prebuilt image.
 
 5. Deploy. Follow the build and deployment log in the project view, then check
    the route.
@@ -69,11 +73,25 @@ GitHub App, import a repository and deploy.
 The generated remote CI workflow is available from the project page. Add it to
 `.github/workflows/drydock-deploy.yml` and configure `DRYDOCK_URL` and
 `DRYDOCK_WEBHOOK_SECRET` as repository Actions secrets. The webhook secret is
-shown in the GitHub App settings.
+shown in the GitHub App settings. Per-project push secrets and branch filters
+are also available in the project build settings.
+
+Prebuilt image example:
+
+```sh
+drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
+```
+
+Compose preview and import:
+
+```sh
+drydock import compose.yml
+drydock import compose.yml --apply --domain-suffix apps.example.com
+```
 
 ## Architecture
 
-```
+```text
 Browser
    |
    v
@@ -81,62 +99,113 @@ Caddy :80/:443  <--- TLS, host routes, automatic certificates
    |  Unix admin socket /run/caddy/admin.sock, mode 0660
    v
 drydockd
-   |-- SQLite WAL database (/var/lib/drydock/drydock.db)
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v6
    |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
    |-- Docker Engine SDK over /var/run/docker.sock
    |     |-- per-project bridge network drydock_net_<project_id>
    |     |-- hardened candidate container on 127.0.0.1:<ephemeral>
    |     |-- readiness probe, blue/green upstream swap, stability window
+   |     |-- optional database add-ons on drydock-internal
    |-- build pipeline
    |     |-- Dockerfile through BuildKit
    |     |-- Railpack prepare/build for framework detection
    |     |-- generated GitHub Actions workflow and GHCR image deploy
+   |-- registry credentials for authenticated image pulls
+   |-- outbound notification targets
    |-- embedded React dashboard and SSE log stream
+   |-- stdio MCP server and Compose importer
 ```
 
 Release flow:
 
-```
+```text
 QUEUED -> BUILDING/PULLING -> STARTING_CANDIDATE -> HEALTH_CHECKING
        -> SWITCHING_PROXY -> DRAINING_OLD -> ACTIVE
                                   |
-                                  +--> crash or restart loop -> ROLLED_BACK
+                                  +--> crash, OOM or restart loop -> ROLLED_BACK
 ```
 
-## Verification & Release Footprint (v0.1.0)
+Failed candidates record `failure_reason`, `failure_exit_code` and
+`failure_oom_killed` in the deployment record. Common reasons include
+`health_probe`, `proxy_switch`, `exit_code`, `restart_loop`, `oom_killed`,
+`inspect_failed` and `stability_interrupted`.
 
-Verified at commit `de915a3`.
+## Reliability and runtime controls
 
-- **Tests:** `118` top-level passing tests (`160` total PASS records including
-  nested subtests) across `15/15` tested packages: `internal/db` 19,
-  `internal/api` 15, `internal/deploy` 11, `internal/redact` 10,
-  `internal/caddy` 8, `internal/secrets` 8, `internal/state` 8,
-  `internal/crypto` 7, `internal/docker` 6, `internal/gc` 6,
-  `internal/github` 6, `internal/builder` 4, `internal/pipeline` 4,
-  `internal/config` 3, `cmd/drydock` 3.
-- **Race and static analysis:** `go test -race ./...` passed with `0` data
-  races; `go vet ./...` is clean.
-- **Codebase footprint:** `10,585` lines of Go source across `54` files, paired
-  with `5,037` lines of Go tests across `31` files.
-- **Linux binaries:** SHA-256 verified via `checksums.txt`.
+Per-project runtime caps are stored as `memory_limit_mb`, `cpu_cores` and
+`pids_limit`, and mapped to Docker `Memory` / `MemorySwap`, `NanoCPUs` and
+`PidsLimit`. A `pids_limit` of `0` leaves the Docker default in place.
 
-| Binary | Size | Notes |
+Build memory is bounded separately by `build_memory_limit_mb` per project. When
+unset, `DRYDOCK_BUILD_MEMORY_MB` supplies the instance default, `768 MB`.
+
+Readiness defaults:
+
+| Setting | Default | Daemon flag |
 | --- | ---: | --- |
-| `drydockd-linux-amd64` | 13,930,658 bytes (~13.3 MB) | includes 651 KB embedded web UI |
-| `drydockd-linux-arm64` | 13,172,898 bytes (~12.6 MB) | |
-| `drydock-linux-amd64` | 11,116,706 bytes (~10.6 MB) | |
-| `drydock-linux-arm64` | 10,551,458 bytes (~10.1 MB) | |
+| Candidate readiness timeout | `60s` | `--health-timeout` |
+| Candidate readiness interval | `1s` | `--health-interval` |
+| Post-switch stability window | `30s` | `--stability-window` |
+
+The previous container stays running during the stability window. A non-zero
+exit, restart loop, OOM kill or inspect failure rolls traffic back to the
+previous upstream and records structured failure diagnostics.
+
+Manual rollback redeploys the last healthy image through the normal blue/green
+path:
+
+```sh
+drydock rollback my-app
+```
+
+Docker application containers use `json-file` logging with `max-size=10m` and
+`max-file=3` so a noisy app cannot fill the disk.
+
+## Backups and restore
+
+Drydock supports two backup paths.
+
+SQLite snapshots are online-consistent and safe while `drydockd` is serving
+traffic:
+
+```sh
+drydock backup --out /var/lib/drydock/drydock-backup.db
+```
+
+`drydock backup` uses SQLite `VACUUM INTO`. Restoring a snapshot runs
+`PRAGMA integrity_check` and replaces the target database. Stop `drydockd`
+before restoring:
+
+```sh
+sudo systemctl stop drydockd
+drydock restore --snapshot /var/lib/drydock/drydock-backup.db
+sudo systemctl start drydockd
+```
+
+The TOML mirror contains non-secret topology. Use the encrypted bundle to move
+environment values, instance secrets and GitHub App credentials:
+
+```sh
+drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
+drydock restore --in backup.toml --bundle backup.secrets.enc
+```
+
+The bundle is encrypted with the instance master key. Copy
+`/etc/drydock/master.key` together with the bundle when restoring on a new
+server. Both files are written with mode `0600`. Encrypted secrets cannot be
+recovered without the original master key.
 
 ## Optional database services
 
 Drydock can manage opt-in PostgreSQL, Redis and MongoDB containers alongside
-applications. Nothing is created until an operator adds a service. Services live
-on the internal `drydock-internal` bridge, use named volumes, and are never part
-of an application blue/green swap or 30-second rollback.
+applications. Nothing is created until an operator adds a service. Services
+live on the internal `drydock-internal` bridge, use named volumes, and are
+never part of an application blue/green swap or stability window.
 
 ```sh
 drydock service create --name primary --engine postgres --memory-mb 512
 drydock service create --name cache --engine redis --memory-mb 128
+drydock service create --name documents --engine mongodb --memory-mb 512
 drydock service link my-app primary
 drydock service backup primary --out primary.dump
 drydock service restore primary --in primary.dump
@@ -148,37 +217,193 @@ container creation. Initial credential variables only initialize an empty data
 directory on first boot. Persistent volumes are retained on delete unless
 `--delete-volume` or `--force` is supplied.
 
+## Prebuilt image deploys
+
+A project can deploy a prebuilt OCI image instead of building from Git:
+
+```sh
+drydock deploy-image my-app --image registry.example.com/team/my-app:2.1.0
+```
+
+Registry credentials are encrypted at rest and can be attached to a project in
+the dashboard. The same blue/green, readiness, Caddy swap, stability and
+rollback path is used for image deploys.
+
+API equivalent:
+
+```http
+POST /api/projects/{id}/deploy-image
+Content-Type: application/json
+
+{"image_ref":"registry.example.com/team/my-app:2.1.0"}
+```
+
+## GitHub webhooks
+
+GitHub push and workflow events are accepted at `POST /webhooks/github` and
+`POST /api/webhooks/github`. Signatures use `X-Hub-Signature-256` with
+constant-time HMAC-SHA256 verification.
+
+Projects can use the instance GitHub App webhook secret or an encrypted
+per-project secret with a branch filter. Duplicate pushes for the same
+in-progress commit are coalesced into one deployment, and delivery IDs are
+recorded to reject replays.
+
+## Notifications
+
+Outbound targets support generic JSON, Discord, Slack and Telegram webhooks.
+URLs are encrypted at rest. Delivery is bounded and non-blocking so a slow
+webhook cannot stall a deployment.
+
+Events:
+
+- `deploy.succeeded`
+- `deploy.failed`
+- `deploy.rolled_back`
+
+Failure events include structured diagnostics: stage, error, deployment ID,
+project, image, commit, container ID and host port. A test action is available
+from Settings and through `POST /api/notifications/{id}/test`.
+
+## Domain checks
+
+Check DNS, ports, Caddy readiness and the live certificate before or after a
+deploy:
+
+```sh
+drydock domain check app.example.com
+drydock domain check app.example.com --json
+drydock domain check app.example.com --expect-ip 203.0.113.10 --expect-ip 2001:db8::10
+```
+
+The report compares A/AAAA answers with expected host addresses, probes ports
+80 and 443, checks the Caddy admin API, and reports TLS issuer, subject, expiry,
+hostname validity and chain validity.
+
+API equivalent:
+
+```http
+GET /api/domains/check?domain=app.example.com&expected_ips=203.0.113.10
+```
+
+## MCP server
+
+`drydock mcp` serves Model Context Protocol tools over stdio using JSON-RPC
+2.0. It is intended for local agent and editor integrations and does not open a
+network listener.
+
+```sh
+drydock mcp --db /var/lib/drydock/drydock.db --master-key /etc/drydock/master.key
+```
+
+Tools:
+
+- `doctor`
+- `list_projects`
+- `get_project`
+- `get_deployment_logs`
+- `list_services`
+- `domain_check`
+- `trigger_deploy`
+- `deploy_image`
+- `rollback_project`
+- `service_lifecycle`
+
+Every response passes through the secret redactor. The server never returns
+environment values, passwords or webhook URLs.
+
+## Compose import
+
+`drydock import` parses a Docker Compose file and previews the migration by
+default. Nothing is created until `--apply` is supplied.
+
+```sh
+drydock import compose.yml
+drydock import compose.yml --json
+drydock import compose.yml --apply --domain-suffix apps.example.com
+```
+
+The importer parses services, images, build contexts, ports, environment,
+volumes and deploy resource limits. PostgreSQL, Redis, Valkey and MongoDB
+images are classified as database add-ons. Environment values are imported as
+encrypted project variables and are not shown in the preview.
+
+API equivalents:
+
+```http
+POST /api/compose/preview
+POST /api/compose/apply
+```
+
 ## CLI
 
 ```text
-drydock serve [daemon flags]     Run the daemon
-drydock doctor [--json]          Check host, Docker, Caddy, key and SQLite diagnostics
-drydock export [flags]           Write drydock.toml and optional encrypted bundle
-drydock restore [flags]          Reconcile drydock.toml into SQLite
-drydock rollback PROJECT         Redeploy the last healthy image without rebuilding
-drydock service <command>        Manage optional database services
-drydock upgrade [flags]          Install a newer GitHub release
-drydock version                  Print build information
-drydock help                     Show help
+drydock serve [daemon flags]       Run the daemon
+drydock doctor [--json]            Check host, Docker, Caddy, key and SQLite
+drydock export [flags]             Write drydock.toml and optional secret bundle
+drydock restore [flags]            Reconcile TOML or restore a SQLite snapshot
+drydock backup [flags]             Write an online SQLite snapshot
+drydock rollback PROJECT           Redeploy the last healthy image
+drydock deploy-image PROJECT       Deploy a prebuilt OCI image
+drydock domain check DOMAIN        Check DNS, ports, Caddy and TLS
+drydock import COMPOSE_FILE        Preview or apply a Compose file
+drydock mcp                        Serve MCP tools over stdio
+drydock service <command>          Manage optional database services
+drydock upgrade [flags]            Install a newer GitHub release
+drydock version                    Print build information
+drydock help                       Show help
 ```
 
-Examples:
+Common examples:
 
 ```sh
 drydock serve --listen 127.0.0.1:8080 --db /var/lib/drydock/drydock.db
+drydock serve --health-timeout 90s --health-interval 2s --stability-window 45s
 drydock doctor
 drydock doctor --json
 drydock rollback my-app
-drydock export --out /var/lib/drydock/drydock.toml
+drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
+drydock domain check app.example.com --json
+drydock import compose.yml --apply
+drydock backup --out /var/lib/drydock/drydock-backup.db
+drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.1.0
+drydock upgrade --version v0.2.0
 drydock upgrade --no-restart
 ```
 
 `drydock serve` executes the sibling `drydockd` binary and forwards all flags.
-`drydock upgrade` verifies the release SHA-256 checksums before replacing both
+`drydock upgrade` verifies release SHA-256 checksums before replacing both
 binaries and restarting `drydockd`.
+
+## API highlights
+
+The dashboard uses the same HTTP API. Routes are authenticated unless noted.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/healthz` | health and database status |
+| `GET` | `/api/system/doctor` | host and socket diagnostics |
+| `GET` | `/api/projects` | list projects |
+| `POST` | `/api/projects/{id}/deployments` | queue a build or image deploy |
+| `POST` | `/api/projects/{id}/deploy-image` | deploy a prebuilt image |
+| `POST` | `/api/projects/{id}/rollback` | redeploy the previous healthy image |
+| `GET` | `/api/deployments/{id}/logs` | persisted redacted logs |
+| `GET` | `/api/deployments/{id}/logs/stream` | live SSE logs |
+| `GET` | `/api/services` | optional database services |
+| `GET` | `/api/registries` | encrypted registry credentials |
+| `GET` | `/api/notifications` | outbound webhook targets |
+| `POST` | `/api/notifications/{id}/test` | send a test notification |
+| `GET` | `/api/domains/check` | DNS, port, Caddy and TLS pre-flight |
+| `POST` | `/api/compose/preview` | parse a Compose file |
+| `POST` | `/api/compose/apply` | import a Compose file |
+| `POST` | `/webhooks/github` | GitHub push and workflow webhooks |
+| `POST` | `/api/webhooks/build` | remote CI image notification |
+
+Project routes and log streams enforce administrator role or explicit project
+membership. Administrative routes cover GitHub, registries, notifications,
+domain checks, garbage collection, Compose import and state restore.
 
 ## Configuration
 
@@ -188,6 +413,7 @@ The daemon reads environment variables. CLI flags override them.
 | --- | --- | --- |
 | `DRYDOCK_DATA_DIR` | `/var/lib/drydock` | data directory |
 | `DRYDOCK_DB` | `<data>/drydock.db` | SQLite database |
+| `DRYDOCK_REPOS_DIR` | `<data>/repos` | local source checkout directory |
 | `DRYDOCK_MASTER_KEY` | `/etc/drydock/master.key` | AES-256-GCM key |
 | `DRYDOCK_CADDY_ADMIN` | `/run/caddy/admin.sock` | Caddy admin Unix socket |
 | `DRYDOCK_LISTEN` | `:8080` | dashboard and API listener |
@@ -198,7 +424,7 @@ The daemon reads environment variables. CLI flags override them.
 | `DRYDOCK_GITHUB_API` | `https://api.github.com` | GitHub API base |
 | `DRYDOCK_GITHUB_WEB` | `https://github.com` | GitHub web base |
 | `DRYDOCK_RAILPACK` | `railpack` | Railpack binary |
-| `DRYDOCK_BUILD_MEMORY_MB` | `768` | Default build container memory cap |
+| `DRYDOCK_BUILD_MEMORY_MB` | `768` | default build container memory cap |
 | `BUILDKIT_HOST` | managed local builder | external BuildKit endpoint |
 
 Installer-only variables:
@@ -219,31 +445,21 @@ Installer-only variables:
   decrypted only when creating the container and are injected as
   `container.Config.Env`.
 - Build and deployment logs pass through streaming redaction before SQLite
-  persistence and SSE broadcast.
+  persistence and SSE broadcast. Registry passwords and notification URLs are
+  included in the redaction index.
 - Caddy's admin API is reachable only through a Unix socket owned by
   `caddy:drydock` with mode `0660`. TCP port 2019 is not used.
 - App containers drop all capabilities, set `no-new-privileges`, run with
-  explicit memory and CPU limits, and publish only on loopback.
+  explicit memory, CPU and optional PID limits, and publish only on loopback.
 - Project and log routes enforce admin or project-membership checks.
 - GitHub webhooks use constant-time HMAC-SHA256 verification and delivery
-  replay protection.
+  replay protection. Projects may use an encrypted per-app webhook secret and
+  branch filter instead of the instance-wide GitHub App secret.
+- MCP responses are redacted and never expose environment values, passwords or
+  webhook URLs.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the threat model, residual risks
 and vulnerability reporting instructions.
-
-## Backup and restore
-
-The TOML mirror contains non-secret topology. Use the encrypted bundle to move
-environment values, instance secrets and GitHub App credentials:
-
-```sh
-drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
-drydock restore --in backup.toml --bundle backup.secrets.enc
-```
-
-The bundle is encrypted with the instance master key. To restore on a new
-server, copy `/etc/drydock/master.key` together with the bundle. Both files are
-written with mode `0600`.
 
 ## Development
 
@@ -281,6 +497,7 @@ The installer and self-upgrade command consume those assets directly.
 
 Release material:
 
+- [Changelog](CHANGELOG.md)
 - [v0.1.0 release notes](docs/RELEASE_v0.1.0.md)
 - [VPS smoke test](docs/VPS_SMOKE_TEST.md)
 
@@ -293,7 +510,11 @@ Release material:
   kernel or VM boundary.
 - Local Railpack builds create a privileged BuildKit builder. Remote CI is
   recommended for small hosts.
+- Optional database add-ons are single-node containers with named volumes.
+  They are not a managed, replicated database service.
 - GitHub flows require a publicly reachable HTTPS panel domain for webhooks.
+- Compose import records local build contexts but deploys source from Git.
+  Connect a repository before deploying a build-only service.
 
 ## License
 

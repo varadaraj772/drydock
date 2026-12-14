@@ -147,6 +147,11 @@ func (p *Pipeline) BuildAndDeploy(ctx context.Context, projectID, commit string)
 	if cfg.BuildMode == db.BuildModeRemote {
 		return nil, ErrRemoteBuild
 	}
+	if commit != "" {
+		if existing, findErr := p.db.FindDeploymentByCommit(ctx, projectID, commit); findErr == nil && deploymentInProgress(existing.Status) {
+			return existing, nil
+		}
+	}
 	dep := &db.Deployment{
 		ProjectID: projectID,
 		Status:    db.DeployBuilding,
@@ -205,6 +210,9 @@ func (p *Pipeline) QueueRemote(ctx context.Context, projectID, commit string) (*
 	}
 	if cfg.BuildMode != db.BuildModeRemote {
 		return p.BuildAndDeploy(ctx, projectID, commit)
+	}
+	if existing, err := p.db.FindDeploymentByCommit(ctx, projectID, commit); err == nil && deploymentInProgress(existing.Status) {
+		return existing, nil
 	}
 	if existing, err := p.db.FindQueuedDeploymentByCommit(ctx, projectID, commit); err == nil {
 		return existing, nil
@@ -574,6 +582,16 @@ func (p *Pipeline) writeLog(projectID, deploymentID, line string) {
 func (p *Pipeline) ReportStatus(ctx context.Context, deploymentID, status string) {
 	if dep, err := p.db.GetDeployment(ctx, deploymentID); err == nil {
 		p.writeLog(dep.ProjectID, deploymentID, "Stage: "+status)
+	}
+}
+
+func deploymentInProgress(status string) bool {
+	switch status {
+	case db.DeployQueued, db.DeployBuilding, db.DeployPulling, db.DeployStarting,
+		db.DeployHealthChecking, db.DeploySwitchingProxy, db.DeployDrainingOld:
+		return true
+	default:
+		return false
 	}
 }
 

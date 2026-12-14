@@ -71,4 +71,14 @@ func TestMigrationsFromV1(t *testing.T) {
 	if _, err := database.Writer().Exec(`SELECT previous_healthy_image_ref FROM projects LIMIT 1`); err != nil {
 		t.Fatalf("missing rollback checkpoint migration: %v", err)
 	}
+	for _, query := range []string{
+		`SELECT memory_limit_mb, cpu_cores, pids_limit FROM project_build_configs LIMIT 1`,
+		`SELECT webhook_branch, webhook_secret_enc FROM projects LIMIT 1`,
+		`SELECT failure_reason, failure_exit_code, failure_oom_killed FROM deployments LIMIT 1`,
+		`SELECT source_type, image_ref, registry_id FROM projects LIMIT 1`,
+	} {
+		if _, err := database.Writer().Exec(query); err != nil {
+			t.Fatalf("missing migration column for %q: %v", query, err)
+		}
+	}
 }

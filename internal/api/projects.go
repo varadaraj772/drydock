@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -55,29 +56,34 @@ func (s *Server) projectView(ctx context.Context, p *db.Project) projectDTO {
 }
 
 type projectUpsertRequest struct {
-	Name           string `json:"name"`
-	Slug           string `json:"slug"`
-	RepoURL        string `json:"repo_url"`
-	RepoFullName   string `json:"repo_full_name"`
-	Branch         string `json:"branch"`
-	Host           string `json:"host"`
-	InstallationID *int64 `json:"installation_id"`
-	AutoDeploy     *bool  `json:"auto_deploy"`
-	SourceType     string `json:"source_type"`
-	ImageRef       string `json:"image_ref"`
-	RegistryID     string `json:"registry_id"`
+	Name           string  `json:"name"`
+	Slug           string  `json:"slug"`
+	RepoURL        string  `json:"repo_url"`
+	RepoFullName   string  `json:"repo_full_name"`
+	Branch         string  `json:"branch"`
+	Host           string  `json:"host"`
+	InstallationID *int64  `json:"installation_id"`
+	AutoDeploy     *bool   `json:"auto_deploy"`
+	WebhookBranch  *string `json:"webhook_branch"`
+	WebhookSecret  *string `json:"webhook_secret"`
+	SourceType     string  `json:"source_type"`
+	ImageRef       string  `json:"image_ref"`
+	RegistryID     string  `json:"registry_id"`
 
-	BuildMode          string `json:"build_mode"`
-	DockerfilePath     string `json:"dockerfile_path"`
-	InstallCmd         string `json:"install_cmd"`
-	BuildCmd           string `json:"build_cmd"`
-	StartCmd           string `json:"start_cmd"`
-	OutputDir          string `json:"output_dir"`
-	HealthPath         string `json:"health_path"`
-	ContainerPort      int    `json:"container_port"`
-	MemoryBytes        int64  `json:"memory_bytes"`
-	NanoCPUs           int64  `json:"nano_cpus"`
-	BuildMemoryLimitMB int64  `json:"build_memory_limit_mb"`
+	BuildMode          string  `json:"build_mode"`
+	DockerfilePath     string  `json:"dockerfile_path"`
+	InstallCmd         string  `json:"install_cmd"`
+	BuildCmd           string  `json:"build_cmd"`
+	StartCmd           string  `json:"start_cmd"`
+	OutputDir          string  `json:"output_dir"`
+	HealthPath         string  `json:"health_path"`
+	ContainerPort      int     `json:"container_port"`
+	MemoryBytes        int64   `json:"memory_bytes"`
+	NanoCPUs           int64   `json:"nano_cpus"`
+	MemoryLimitMB      int64   `json:"memory_limit_mb"`
+	CPUCores           float64 `json:"cpu_cores"`
+	PidsLimit          int64   `json:"pids_limit"`
+	BuildMemoryLimitMB int64   `json:"build_memory_limit_mb"`
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -164,9 +170,27 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if req.AutoDeploy != nil {
 		project.AutoDeploy = *req.AutoDeploy
 	}
+	webhookChanged := false
+	if req.WebhookBranch != nil {
+		project.WebhookBranch = strings.TrimSpace(*req.WebhookBranch)
+	}
+	if req.WebhookSecret != nil {
+		enc, err := s.sealProjectWebhook(project.ID, *req.WebhookSecret)
+		if err != nil {
+			s.serverError(w, err)
+			return
+		}
+		project.WebhookSecretEnc = enc
+		webhookChanged = true
+	}
 	if err := s.db.UpdateProject(ctx, project); err != nil {
 		s.serverError(w, err)
 		return
+	}
+	if webhookChanged {
+		if err := s.secrets.Refresh(ctx); err != nil {
+			s.log.Warn("refresh redaction after webhook secret failed", "err", err)
+		}
 	}
 	build.ProjectID = project.ID
 	if err := s.db.SaveBuildConfig(ctx, *build); err != nil {
@@ -196,17 +220,28 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 	if req.ContainerPort < 1 || req.ContainerPort > 65535 {
 		return nil, errors.New("container_port must be between 1 and 65535")
 	}
-	if req.MemoryBytes == 0 {
-		req.MemoryBytes = 512 << 20
+	if req.MemoryLimitMB <= 0 && req.MemoryBytes > 0 {
+		req.MemoryLimitMB = req.MemoryBytes / (1 << 20)
 	}
-	if req.NanoCPUs == 0 {
-		req.NanoCPUs = 1_000_000_000
+	if req.MemoryLimitMB <= 0 {
+		req.MemoryLimitMB = 512
 	}
-	if req.MemoryBytes < 16<<20 {
-		return nil, errors.New("memory_bytes must be at least 16 MiB")
+	if req.MemoryLimitMB < 16 {
+		return nil, errors.New("memory_limit_mb must be at least 16")
 	}
-	if req.NanoCPUs < 100_000_000 {
-		return nil, errors.New("nano_cpus must be at least 0.1 CPU")
+	req.MemoryBytes = req.MemoryLimitMB << 20
+	if req.CPUCores <= 0 && req.NanoCPUs > 0 {
+		req.CPUCores = float64(req.NanoCPUs) / 1_000_000_000
+	}
+	if req.CPUCores <= 0 {
+		req.CPUCores = 1
+	}
+	if req.CPUCores < 0.1 {
+		return nil, errors.New("cpu_cores must be at least 0.1")
+	}
+	req.NanoCPUs = int64(math.Round(req.CPUCores * 1_000_000_000))
+	if req.PidsLimit < 0 {
+		return nil, errors.New("pids_limit cannot be negative")
 	}
 	if req.BuildMemoryLimitMB < 0 {
 		return nil, errors.New("build_memory_limit_mb cannot be negative")
@@ -222,6 +257,7 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 		InstallCmd: req.InstallCmd, BuildCmd: req.BuildCmd, StartCmd: req.StartCmd,
 		OutputDir: req.OutputDir, HealthPath: path, ContainerPort: req.ContainerPort,
 		MemoryBytes: req.MemoryBytes, NanoCPUs: req.NanoCPUs,
+		MemoryLimitMB: req.MemoryLimitMB, CPUCores: req.CPUCores, PidsLimit: req.PidsLimit,
 		BuildMemoryLimitMB: req.BuildMemoryLimitMB,
 	}, nil
 }
@@ -306,6 +342,19 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if req.AutoDeploy != nil {
 		project.AutoDeploy = *req.AutoDeploy
 	}
+	webhookChanged := false
+	if req.WebhookBranch != nil {
+		project.WebhookBranch = strings.TrimSpace(*req.WebhookBranch)
+	}
+	if req.WebhookSecret != nil {
+		enc, err := s.sealProjectWebhook(project.ID, *req.WebhookSecret)
+		if err != nil {
+			s.serverError(w, err)
+			return
+		}
+		project.WebhookSecretEnc = enc
+		webhookChanged = true
+	}
 	if err := s.db.UpdateProject(r.Context(), project); err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "project name already exists"})
@@ -313,6 +362,11 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 		s.serverError(w, err)
 		return
+	}
+	if webhookChanged {
+		if err := s.secrets.Refresh(r.Context()); err != nil {
+			s.log.Warn("refresh redaction after webhook secret failed", "err", err)
+		}
 	}
 	build, err := buildFromRequest(req, project.ID)
 	if err != nil {
@@ -337,6 +391,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"project": s.projectView(r.Context(), project)})
+}
+
+func (s *Server) sealProjectWebhook(projectID, secret string) ([]byte, error) {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return nil, nil
+	}
+	return s.secrets.SealInstance(secrets.ProjectWebhookSecretName(projectID), "webhook_secret", []byte(secret))
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {

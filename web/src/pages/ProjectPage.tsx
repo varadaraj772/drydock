@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { api, ApiError, apiText, download, errorMessage } from "../lib/api";
 import {
+  deploymentFailure,
   deploymentTrigger,
   formatBytes,
   formatDuration,
@@ -60,6 +61,9 @@ type ConfigForm = {
   containerPort: number;
   memoryMB: number;
   cpu: number;
+  pidsLimit: number;
+  webhookBranch: string;
+  webhookSecret: string;
   buildMemoryMB: number;
 };
 
@@ -88,8 +92,17 @@ function formFrom(project: Project): ConfigForm {
     outputDir: project.build.output_dir || "",
     healthPath: project.build.health_path || "/",
     containerPort: project.build.container_port || 3000,
-    memoryMB: Math.max(1, Math.round((project.build.memory_bytes || 536870912) / (1024 * 1024))),
-    cpu: (project.build.nano_cpus || 1000000000) / 1000000000,
+    memoryMB: Math.max(
+      1,
+      Math.round(
+        project.build.memory_limit_mb ||
+          (project.build.memory_bytes || 536870912) / (1024 * 1024),
+      ),
+    ),
+    cpu: project.build.cpu_cores || (project.build.nano_cpus || 1000000000) / 1000000000,
+    pidsLimit: project.build.pids_limit || 0,
+    webhookBranch: project.webhook_branch || "",
+    webhookSecret: "",
     buildMemoryMB: project.build.build_memory_limit_mb || 0,
   };
 }
@@ -296,6 +309,8 @@ export function ProjectPage() {
           branch: project.branch,
           installation_id: project.installation_id,
           auto_deploy: form.autoDeploy,
+          webhook_branch: form.webhookBranch,
+          ...(form.webhookSecret ? { webhook_secret: form.webhookSecret } : {}),
           source_type: form.sourceType,
           image_ref: form.imageRef,
           registry_id: form.registryId,
@@ -308,8 +323,9 @@ export function ProjectPage() {
           output_dir: form.outputDir,
           health_path: form.healthPath,
           container_port: Number(form.containerPort),
-          memory_bytes: Math.round(Number(form.memoryMB) * 1024 * 1024),
-          nano_cpus: Math.round(Number(form.cpu) * 1_000_000_000),
+          memory_limit_mb: Math.round(Number(form.memoryMB)),
+          cpu_cores: Number(form.cpu),
+          pids_limit: Math.round(Number(form.pidsLimit)),
           build_memory_limit_mb: Math.round(Number(form.buildMemoryMB)),
         }),
       });
@@ -573,6 +589,11 @@ export function ProjectPage() {
                         <span className="mx-1 text-zinc-800">/</span>
                         {relativeTime(deployment.created_at)}
                       </div>
+                      {deploymentFailure(deployment) ? (
+                        <div className="mt-0.5 text-[11px] text-red-400/90" title={deployment.error}>
+                          {deploymentFailure(deployment)}
+                        </div>
+                      ) : null}
                     </div>
                     <div className="hidden min-w-0 truncate text-[11px] text-zinc-500 xl:col-start-3 xl:row-start-1 xl:block" title={deployment.image_ref}>
                       {shortImage(deployment.image_ref)}
@@ -1051,6 +1072,15 @@ export function ProjectPage() {
                       className="tabular-nums"
                     />
                   </Field>
+                  <Field label="PIDs limit" hint="0 leaves the Docker default. Set a cap to stop process floods.">
+                    <TextInput
+                      type="number"
+                      min={0}
+                      value={form.pidsLimit}
+                      onChange={(event) => setForm({ ...form, pidsLimit: Number(event.target.value) })}
+                      className="tabular-nums"
+                    />
+                  </Field>
                   <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
                     <input
                       type="checkbox"
@@ -1060,6 +1090,40 @@ export function ProjectPage() {
                     />
                     Deploy automatically on matching branch pushes
                   </label>
+                </div>
+              </Panel>
+            </div>
+            <div className="grid items-start gap-4 lg:grid-cols-2">
+              <Panel
+                title="Push webhook"
+                description="Optional per-app HMAC secret and branch filter for GitHub push events."
+              >
+                <div className="space-y-4">
+                  <Field label="Branch filter" hint="Only pushes to this branch deploy. Defaults to the project branch.">
+                    <TextInput
+                      value={form.webhookBranch}
+                      onChange={(event) => setForm({ ...form, webhookBranch: event.target.value })}
+                      placeholder={project.branch}
+                    />
+                  </Field>
+                  <Field
+                    label="Webhook secret"
+                    hint={
+                      project.webhook_enabled
+                        ? "A secret is configured. Leave blank to keep it, or enter a new value to rotate."
+                        : "Stored encrypted with AES-256-GCM. Leave blank to keep push webhooks disabled."
+                    }
+                  >
+                    <TextInput
+                      type="password"
+                      value={form.webhookSecret}
+                      onChange={(event) => setForm({ ...form, webhookSecret: event.target.value })}
+                      placeholder={project.webhook_enabled ? "Configured" : "Optional HMAC secret"}
+                    />
+                  </Field>
+                  <div className="text-xs text-zinc-500">
+                    Signature header: <span className="font-mono text-zinc-400">X-Hub-Signature-256</span>
+                  </div>
                 </div>
               </Panel>
             </div>

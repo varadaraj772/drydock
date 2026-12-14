@@ -16,6 +16,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/github"
 	"github.com/varadaraj772/drydock/internal/pipeline"
+	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
 const (
@@ -273,6 +274,30 @@ func (s *Server) webhookSecret(ctx context.Context) ([]byte, error) {
 	return s.secrets.OpenInstance("github_webhook_secret", "webhook_secret", app.WebhookSecretEnc)
 }
 
+func (s *Server) webhookSecretsForEvent(ctx context.Context, fullName string) ([][]byte, error) {
+	var secretCandidates [][]byte
+	if fullName != "" {
+		if project, err := s.projectForRepo(ctx, fullName); err == nil && len(project.WebhookSecretEnc) > 0 {
+			plain, err := s.secrets.OpenInstance(
+				secrets.ProjectWebhookSecretName(project.ID), "webhook_secret", project.WebhookSecretEnc,
+			)
+			if err != nil {
+				return nil, err
+			}
+			secretCandidates = append(secretCandidates, plain)
+		}
+	}
+	if global, err := s.webhookSecret(ctx); err == nil {
+		secretCandidates = append(secretCandidates, global)
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return nil, err
+	}
+	if len(secretCandidates) == 0 {
+		return nil, errors.New("no webhook secret configured")
+	}
+	return secretCandidates, nil
+}
+
 func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	body, err := readAllLimited(r.Body, 5<<20)
 	if err != nil {
@@ -280,15 +305,46 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	secret, err := s.webhookSecret(ctx)
+	event := r.Header.Get("X-GitHub-Event")
+
+	var push *github.PushEvent
+	var run *github.WorkflowRunEvent
+	fullName := ""
+	switch event {
+	case "push":
+		push = &github.PushEvent{}
+		if err := json.Unmarshal(body, push); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid push payload"})
+			return
+		}
+		fullName = push.Repository.FullName
+	case "workflow_run":
+		run = &github.WorkflowRunEvent{}
+		if err := json.Unmarshal(body, run); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid workflow_run payload"})
+			return
+		}
+		fullName = run.Repository.FullName
+	}
+
+	candidates, err := s.webhookSecretsForEvent(ctx, fullName)
 	if err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "GitHub App is not configured"})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "GitHub webhook is not configured"})
 		return
 	}
-	if !github.VerifySignature(secret, body, r.Header.Get("X-Hub-Signature-256")) {
+	header := r.Header.Get("X-Hub-Signature-256")
+	verified := false
+	for _, candidate := range candidates {
+		if github.VerifySignature(candidate, body, header) {
+			verified = true
+			break
+		}
+	}
+	if !verified {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid signature"})
 		return
 	}
+
 	delivery := r.Header.Get("X-GitHub-Delivery")
 	fresh, err := s.db.RecordWebhookDelivery(ctx, delivery)
 	if err != nil {
@@ -303,22 +359,11 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "deployment engine is not configured"})
 		return
 	}
-	event := r.Header.Get("X-GitHub-Event")
 	switch event {
 	case "push":
-		var push github.PushEvent
-		if err := json.Unmarshal(body, &push); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid push payload"})
-			return
-		}
-		s.handlePushEvent(w, r, &push)
+		s.handlePushEvent(w, r, push)
 	case "workflow_run":
-		var run github.WorkflowRunEvent
-		if err := json.Unmarshal(body, &run); err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid workflow_run payload"})
-			return
-		}
-		s.handleWorkflowRun(w, r, &run)
+		s.handleWorkflowRun(w, r, run)
 	default:
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "ignored"})
 	}
@@ -335,7 +380,11 @@ func (s *Server) handlePushEvent(w http.ResponseWriter, r *http.Request, push *g
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "no matching project"})
 		return
 	}
-	if !project.AutoDeploy || github.BranchFromRef(push.Ref) != project.Branch {
+	branch := project.Branch
+	if project.WebhookBranch != "" {
+		branch = project.WebhookBranch
+	}
+	if !project.AutoDeploy || github.BranchFromRef(push.Ref) != branch {
 		writeJSON(w, http.StatusAccepted, map[string]string{"status": "branch or auto deploy disabled"})
 		return
 	}

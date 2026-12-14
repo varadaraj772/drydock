@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,22 @@ var (
 	ErrDeployFailed = errors.New("deploy: failed")
 	ErrRolledBack   = errors.New("deploy: rolled back")
 )
+
+type stabilityFailure struct {
+	reason    string
+	exitCode  int
+	oomKilled bool
+	err       error
+}
+
+func (f *stabilityFailure) Error() string { return f.err.Error() }
+
+type deployFailure struct {
+	reason    string
+	message   string
+	exitCode  int
+	oomKilled bool
+}
 
 // Runtime is the Docker surface used by the engine.
 type Runtime interface {
@@ -244,6 +261,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		ContainerPort: build.ContainerPort,
 		MemoryBytes:   memory,
 		NanoCPUs:      cpus,
+		PidsLimit:     build.PidsLimit,
 		ExtraNetworks: req.ExtraNetworks,
 	})
 	if err != nil {
@@ -311,7 +329,17 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		return e.fail(ctx, dep, "drain state", err)
 	}
 	if err := e.monitorStability(ctx, info.ID, info.RestartCount); err != nil {
-		return e.rollback(dep, previous, host, fmt.Sprintf("post-switch stability: %v", err))
+		failure := deployFailure{
+			reason:  "stability",
+			message: "post-switch stability: " + err.Error(),
+		}
+		var stableErr *stabilityFailure
+		if errors.As(err, &stableErr) {
+			failure.reason = stableErr.reason
+			failure.exitCode = stableErr.exitCode
+			failure.oomKilled = stableErr.oomKilled
+		}
+		return e.rollback(dep, previous, host, failure)
 	}
 
 	// ACTIVE
@@ -437,6 +465,9 @@ func (e *Engine) fail(_ context.Context, dep *db.Deployment, stage string, cause
 	reason := stage + ": " + cause.Error()
 	dep.Status = db.DeployFailed
 	dep.Error = reason
+	dep.FailureReason = failureReasonForStage(stage)
+	dep.FailureExitCode = 0
+	dep.FailureOOMKilled = false
 	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
 		e.Logger.Error("record failed deployment", "deployment", dep.ID, "err", err)
 	}
@@ -444,7 +475,7 @@ func (e *Engine) fail(_ context.Context, dep *db.Deployment, stage string, cause
 	return dep, fmt.Errorf("%w: %s", ErrDeployFailed, reason)
 }
 
-func (e *Engine) rollback(dep *db.Deployment, previous *db.Deployment, host, reason string) (*db.Deployment, error) {
+func (e *Engine) rollback(dep *db.Deployment, previous *db.Deployment, host string, failure deployFailure) (*db.Deployment, error) {
 	ctx, cancel := cleanupContext()
 	defer cancel()
 
@@ -469,11 +500,21 @@ func (e *Engine) rollback(dep *db.Deployment, previous *db.Deployment, host, rea
 			e.Logger.Warn("remove rolled back candidate", "container", dep.ContainerID, "err", err)
 		}
 	}
+	reason := failure.message
+	if reason == "" {
+		reason = "post-switch stability failure"
+	}
 	if routeErr != nil {
 		reason += "; proxy restore failed: " + routeErr.Error()
 	}
 	dep.Status = db.DeployRolledBack
 	dep.Error = reason
+	dep.FailureReason = failure.reason
+	dep.FailureExitCode = failure.exitCode
+	dep.FailureOOMKilled = failure.oomKilled
+	if dep.FailureReason == "" {
+		dep.FailureReason = "stability"
+	}
 	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
 		e.Logger.Error("record rolled back deployment", "deployment", dep.ID, "err", err)
 	}
@@ -486,15 +527,24 @@ func (e *Engine) monitorStability(ctx context.Context, containerID string, basel
 	for {
 		info, err := e.Runtime.Inspect(ctx, containerID)
 		if err != nil {
-			return fmt.Errorf("inspect candidate: %w", err)
+			return &stabilityFailure{reason: "inspect_failed", err: fmt.Errorf("inspect candidate: %w", err)}
 		}
 		switch {
 		case info.OOMKilled:
-			return errors.New("candidate was OOM killed")
+			return &stabilityFailure{
+				reason: "oom_killed", exitCode: info.ExitCode, oomKilled: true,
+				err: errors.New("candidate was OOM killed"),
+			}
 		case info.Restarting || info.RestartCount > baselineRestarts:
-			return fmt.Errorf("candidate restart loop (restarts %d)", info.RestartCount)
+			return &stabilityFailure{
+				reason: "restart_loop", exitCode: info.ExitCode,
+				err: fmt.Errorf("candidate restart loop (restarts %d)", info.RestartCount),
+			}
 		case !info.Running:
-			return fmt.Errorf("candidate exited with code %d", info.ExitCode)
+			return &stabilityFailure{
+				reason: "exit_code", exitCode: info.ExitCode,
+				err: fmt.Errorf("candidate exited with code %d", info.ExitCode),
+			}
 		}
 		if !time.Now().Before(deadline) {
 			return nil
@@ -507,7 +557,7 @@ func (e *Engine) monitorStability(ctx context.Context, containerID string, basel
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return ctx.Err()
+			return &stabilityFailure{reason: "stability_interrupted", err: ctx.Err()}
 		case <-t.C:
 		}
 	}
@@ -576,4 +626,21 @@ func (e *Engine) lockProject(projectID string) func() {
 
 func cleanupContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 20*time.Second)
+}
+
+func failureReasonForStage(stage string) string {
+	stage = strings.ReplaceAll(stage, " ", "_")
+	stage = strings.ReplaceAll(stage, "-", "_")
+	if stage == "" {
+		return "unknown"
+	}
+	switch stage {
+	case "health_check":
+		return "health_probe"
+	case "switch_proxy":
+		return "proxy_switch"
+	case "start_candidate":
+		return "start_candidate"
+	}
+	return stage
 }

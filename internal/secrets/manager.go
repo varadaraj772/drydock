@@ -151,6 +151,11 @@ func ServicePasswordSecretName(serviceID string) string {
 // ServicePasswordKind is the AES-GCM associated-data kind for add-on passwords.
 const ServicePasswordKind = "db_password"
 
+// ProjectWebhookSecretName is the stable name for a project's push secret.
+func ProjectWebhookSecretName(projectID string) string {
+	return "project_webhook:" + projectID
+}
+
 // RegistryPasswordSecretName is the stable name for a registry password.
 func RegistryPasswordSecretName(registryID string) string {
 	return "registry:" + registryID + ":password"
@@ -277,6 +282,13 @@ func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
 			plain, err := m.cipher.Open(v.ValueEnc, envAAD(p.ID, v.Key))
 			if err != nil {
 				return nil, fmt.Errorf("secrets: decrypt env %s/%s during refresh: %w", p.ID, v.Key, err)
+			}
+			values = append(values, string(plain))
+		}
+		if len(p.WebhookSecretEnc) > 0 {
+			plain, err := m.OpenInstance(ProjectWebhookSecretName(p.ID), "webhook_secret", p.WebhookSecretEnc)
+			if err != nil {
+				return nil, fmt.Errorf("secrets: decrypt webhook %s during refresh: %w", p.ID, err)
 			}
 			values = append(values, string(plain))
 		}

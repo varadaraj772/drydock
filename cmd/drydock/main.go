@@ -39,9 +39,10 @@ Usage:
 
 Commands:
   serve      Run the drydockd daemon
-  doctor     Check the host, master key and Caddy socket
+  doctor     Check host, Docker, Caddy, key and SQLite diagnostics
   export     Write drydock.toml topology and optional encrypted secrets
-  restore    Reconcile drydock.toml into SQLite
+  restore    Reconcile TOML or restore a SQLite snapshot
+  backup     Write an online-consistent SQLite snapshot
   rollback   Redeploy the last healthy image without rebuilding
   deploy-image  Deploy a prebuilt OCI image to a project
   domain     Check DNS, ports, Caddy and TLS for a domain
@@ -57,9 +58,14 @@ Export flags:
   --with-secrets      Include an encrypted secret bundle
   --bundle PATH       Encrypted bundle destination (required with --with-secrets)
 
+Backup flags:
+  --out PATH          SQLite snapshot destination
+  --db PATH           SQLite database path
+
 Restore flags:
   --in PATH           TOML source, or - for stdin
   --bundle PATH       Encrypted secret bundle to apply
+  --snapshot PATH     SQLite snapshot to replace the target database
 
 Common flags:
   --db PATH             SQLite database path
@@ -93,6 +99,8 @@ func run(args []string) error {
 		return exportCmd(cfg, rest)
 	case "restore":
 		return restoreCmd(cfg, rest)
+	case "backup":
+		return backupCmd(cfg, rest)
 	case "rollback":
 		return rollbackCmd(cfg, rest)
 	case "deploy-image":
@@ -258,11 +266,33 @@ func exportCmd(cfg config.Config, args []string) error {
 	return nil
 }
 
+func backupCmd(cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("drydock backup", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	out := fs.String("out", filepath.Join(cfg.DataDir, "drydock-backup.db"), "SQLite snapshot destination")
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	size, err := db.Backup(context.Background(), cfg.DBPath, *out)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("backup: %s (%d bytes)\n", *out, size)
+	fmt.Fprintf(os.Stderr, "IMPORTANT: back up the master encryption key separately: %s\n", cfg.MasterKeyPath)
+	fmt.Fprintln(os.Stderr, "Environment secrets are encrypted at rest and cannot be restored without that key.")
+	return nil
+}
+
 func restoreCmd(cfg config.Config, args []string) error {
 	fs := flag.NewFlagSet("drydock restore", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	in := fs.String("in", cfg.TOMLPath, "TOML source, or - for stdin")
 	bundlePath := fs.String("bundle", "", "encrypted secret bundle to apply")
+	snapshotPath := fs.String("snapshot", "", "SQLite snapshot to replace the target database")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
 	fs.StringVar(&cfg.MasterKeyPath, "master-key", cfg.MasterKeyPath, "AES master key path")
 	if err := fs.Parse(args); err != nil {
@@ -270,6 +300,17 @@ func restoreCmd(cfg config.Config, args []string) error {
 			return nil
 		}
 		return err
+	}
+	if *snapshotPath == "" && fs.NArg() == 1 {
+		*snapshotPath = fs.Arg(0)
+	}
+	if *snapshotPath != "" {
+		if err := db.Restore(context.Background(), *snapshotPath, cfg.DBPath); err != nil {
+			return fmt.Errorf("restore database snapshot: %w", err)
+		}
+		fmt.Printf("restored database snapshot %s into %s\n", *snapshotPath, cfg.DBPath)
+		fmt.Fprintf(os.Stderr, "IMPORTANT: keep the master encryption key separate: %s\n", cfg.MasterKeyPath)
+		return nil
 	}
 
 	var (

@@ -174,6 +174,9 @@ func setupFixture(t *testing.T, d *db.DB, withPrevious bool) fixture {
 	cfg.ContainerPort = 3000
 	cfg.MemoryBytes = 256 << 20
 	cfg.NanoCPUs = 500_000_000
+	cfg.MemoryLimitMB = 256
+	cfg.CPUCores = 0.5
+	cfg.PidsLimit = 64
 	if err := d.SaveBuildConfig(ctx, *cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +246,9 @@ func TestDeploySuccessSwapsAndDrainsOld(t *testing.T) {
 	}
 	if rt.createSpec.MemoryBytes != 256<<20 || rt.createSpec.NanoCPUs != 500_000_000 {
 		t.Fatalf("resource limits = %d/%d", rt.createSpec.MemoryBytes, rt.createSpec.NanoCPUs)
+	}
+	if rt.createSpec.PidsLimit != 64 {
+		t.Fatalf("pids limit = %d, want 64", rt.createSpec.PidsLimit)
 	}
 	if rt.createSpec.NetworkName != rt.network {
 		t.Fatalf("network = %q", rt.createSpec.NetworkName)
@@ -318,6 +324,9 @@ func TestHealthFailureNeverSwitchesProxy(t *testing.T) {
 	if stored.Status != db.DeployFailed {
 		t.Fatalf("status = %s, want FAILED", stored.Status)
 	}
+	if stored.FailureReason != "health_probe" {
+		t.Fatalf("failure reason = %q, want health_probe", stored.FailureReason)
+	}
 	prev, _ := d.GetDeployment(context.Background(), f.previous.ID)
 	if prev.Status != db.DeployActive {
 		t.Fatalf("previous status = %s, want ACTIVE", prev.Status)
@@ -330,11 +339,15 @@ func TestHealthFailureNeverSwitchesProxy(t *testing.T) {
 
 func TestPostSwitchCrashRollsBack(t *testing.T) {
 	cases := []struct {
-		name string
-		info docker.ContainerInfo
+		name   string
+		info   docker.ContainerInfo
+		reason string
+		exit   int
+		oom    bool
 	}{
-		{"exited non-zero", docker.ContainerInfo{ID: "candidate-container", Running: false, ExitCode: 1}},
-		{"restart loop", docker.ContainerInfo{ID: "candidate-container", Running: true, RestartCount: 1}},
+		{"exited non-zero", docker.ContainerInfo{ID: "candidate-container", Running: false, ExitCode: 1}, "exit_code", 1, false},
+		{"restart loop", docker.ContainerInfo{ID: "candidate-container", Running: true, RestartCount: 1}, "restart_loop", 0, false},
+		{"oom killed", docker.ContainerInfo{ID: "candidate-container", Running: false, OOMKilled: true, ExitCode: 137}, "oom_killed", 137, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -368,6 +381,11 @@ func TestPostSwitchCrashRollsBack(t *testing.T) {
 			}
 			if stored.Error == "" {
 				t.Fatal("rollback reason not recorded")
+			}
+			if stored.FailureReason != tc.reason || stored.FailureExitCode != tc.exit || stored.FailureOOMKilled != tc.oom {
+				t.Fatalf("failure diagnostics = %q/%d/%v, want %q/%d/%v",
+					stored.FailureReason, stored.FailureExitCode, stored.FailureOOMKilled,
+					tc.reason, tc.exit, tc.oom)
 			}
 			prev, _ := d.GetDeployment(context.Background(), f.previous.ID)
 			if prev.Status != db.DeployActive {

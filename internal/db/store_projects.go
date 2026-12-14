@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -67,6 +68,7 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 
 const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_dir,
 	COALESCE(owner_id, ''), COALESCE(installation_id, 0), auto_deploy,
+	COALESCE(webhook_branch, ''), webhook_secret_enc,
 	source_type, image_ref, COALESCE(registry_id, ''),
 	previous_healthy_image_ref, previous_healthy_image_id, previous_healthy_commit_sha,
 	previous_healthy_config, created_at, updated_at`
@@ -112,10 +114,11 @@ func (d *DB) UpdateProject(ctx context.Context, p *Project) error {
 	}
 	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET
 		name = ?, slug = ?, repo_url = ?, repo_full_name = ?, branch = ?,
-		installation_id = ?, auto_deploy = ?, source_type = ?, image_ref = ?,
-		registry_id = ?, updated_at = ? WHERE id = ?`,
+		installation_id = ?, auto_deploy = ?, webhook_branch = ?, webhook_secret_enc = ?,
+		source_type = ?, image_ref = ?, registry_id = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
-		nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.SourceType, p.ImageRef,
+		nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.WebhookBranch,
+		nullableBytes(p.WebhookSecretEnc), p.SourceType, p.ImageRef,
 		nullableString(p.RegistryID), now, p.ID)
 	if err != nil {
 		return fmt.Errorf("db: update project: %w", err)
@@ -171,21 +174,38 @@ func (d *DB) DeleteProject(ctx context.Context, id string) error {
 func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig, error) {
 	row := d.reader.QueryRowContext(ctx, `SELECT project_id, build_mode, dockerfile_path,
 		install_cmd, build_cmd, start_cmd, output_dir, health_path, container_port,
-		memory_bytes, nano_cpus, build_memory_limit_mb, updated_at
+		memory_bytes, nano_cpus, memory_limit_mb, cpu_cores, pids_limit,
+		build_memory_limit_mb, updated_at
 		FROM project_build_configs WHERE project_id = ?`, projectID)
 	var b BuildConfig
 	var updated string
 	err := row.Scan(&b.ProjectID, &b.BuildMode, &b.DockerfilePath, &b.InstallCmd, &b.BuildCmd,
 		&b.StartCmd, &b.OutputDir, &b.HealthPath, &b.ContainerPort, &b.MemoryBytes, &b.NanoCPUs,
-		&b.BuildMemoryLimitMB, &updated)
+		&b.MemoryLimitMB, &b.CPUCores, &b.PidsLimit, &b.BuildMemoryLimitMB, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: build config %s", ErrNotFound, projectID)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("db: get build config: %w", err)
 	}
+	normalizeBuildConfig(&b)
 	b.UpdatedAt = parseOrZero(updated)
 	return &b, nil
+}
+
+func normalizeBuildConfig(b *BuildConfig) {
+	if b.MemoryLimitMB <= 0 && b.MemoryBytes > 0 {
+		b.MemoryLimitMB = b.MemoryBytes / (1 << 20)
+	}
+	if b.MemoryBytes <= 0 && b.MemoryLimitMB > 0 {
+		b.MemoryBytes = b.MemoryLimitMB << 20
+	}
+	if b.CPUCores <= 0 && b.NanoCPUs > 0 {
+		b.CPUCores = float64(b.NanoCPUs) / 1_000_000_000
+	}
+	if b.NanoCPUs <= 0 && b.CPUCores > 0 {
+		b.NanoCPUs = int64(math.Round(b.CPUCores * 1_000_000_000))
+	}
 }
 
 // SaveBuildConfig upserts build settings.
@@ -202,28 +222,44 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 	if b.ContainerPort == 0 {
 		b.ContainerPort = 3000
 	}
-	if b.MemoryBytes == 0 {
-		b.MemoryBytes = 512 << 20
+	if b.MemoryBytes > 0 && b.MemoryLimitMB > 0 && b.MemoryBytes != b.MemoryLimitMB<<20 {
+		// Legacy callers update memory_bytes directly. Keep it authoritative
+		// when the two representations disagree.
+		b.MemoryLimitMB = b.MemoryBytes / (1 << 20)
+	} else if b.MemoryLimitMB <= 0 && b.MemoryBytes > 0 {
+		b.MemoryLimitMB = b.MemoryBytes / (1 << 20)
 	}
-	if b.NanoCPUs == 0 {
-		b.NanoCPUs = 1_000_000_000
+	if b.MemoryLimitMB <= 0 {
+		b.MemoryLimitMB = 512
 	}
+	b.MemoryBytes = b.MemoryLimitMB << 20
+	nanoFromCores := int64(math.Round(b.CPUCores * 1_000_000_000))
+	if b.NanoCPUs > 0 && b.CPUCores > 0 && b.NanoCPUs != nanoFromCores {
+		b.CPUCores = float64(b.NanoCPUs) / 1_000_000_000
+	} else if b.CPUCores <= 0 && b.NanoCPUs > 0 {
+		b.CPUCores = float64(b.NanoCPUs) / 1_000_000_000
+	}
+	if b.CPUCores <= 0 {
+		b.CPUCores = 1
+	}
+	b.NanoCPUs = int64(math.Round(b.CPUCores * 1_000_000_000))
 	_, err := d.writer.ExecContext(ctx, `INSERT INTO project_build_configs
 		(project_id, build_mode, dockerfile_path, install_cmd, build_cmd, start_cmd,
 		 output_dir, health_path, container_port, memory_bytes, nano_cpus,
-		 build_memory_limit_mb, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 memory_limit_mb, cpu_cores, pids_limit, build_memory_limit_mb, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id) DO UPDATE SET
 		 build_mode=excluded.build_mode, dockerfile_path=excluded.dockerfile_path,
 		 install_cmd=excluded.install_cmd, build_cmd=excluded.build_cmd,
 		 start_cmd=excluded.start_cmd, output_dir=excluded.output_dir,
 		 health_path=excluded.health_path, container_port=excluded.container_port,
 		 memory_bytes=excluded.memory_bytes, nano_cpus=excluded.nano_cpus,
-		 build_memory_limit_mb=excluded.build_memory_limit_mb,
+		 memory_limit_mb=excluded.memory_limit_mb, cpu_cores=excluded.cpu_cores,
+		 pids_limit=excluded.pids_limit, build_memory_limit_mb=excluded.build_memory_limit_mb,
 		 updated_at=excluded.updated_at`,
 		b.ProjectID, b.BuildMode, b.DockerfilePath, b.InstallCmd, b.BuildCmd, b.StartCmd,
 		b.OutputDir, b.HealthPath, b.ContainerPort, b.MemoryBytes, b.NanoCPUs,
-		b.BuildMemoryLimitMB, Now())
+		b.MemoryLimitMB, b.CPUCores, b.PidsLimit, b.BuildMemoryLimitMB, Now())
 	if err != nil {
 		return fmt.Errorf("db: save build config: %w", err)
 	}
@@ -379,6 +415,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var created, updated string
 	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.RepoFullName, &p.Branch, &p.RepoDir,
 		&p.OwnerID, &installationID, &autoDeploy,
+		&p.WebhookBranch, &p.WebhookSecretEnc,
 		&p.SourceType, &p.ImageRef, &p.RegistryID,
 		&p.PreviousHealthyImageRef, &p.PreviousHealthyImageID, &p.PreviousHealthyCommit,
 		&p.PreviousHealthyConfig, &created, &updated)
@@ -421,6 +458,13 @@ func nullableString(s string) any {
 		return nil
 	}
 	return s
+}
+
+func nullableBytes(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return b
 }
 
 func boolInt(b bool) int {

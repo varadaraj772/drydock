@@ -77,6 +77,8 @@ type Project struct {
 	OwnerID                 string
 	InstallationID          *int64
 	AutoDeploy              bool
+	WebhookBranch           string
+	WebhookSecretEnc        []byte
 	SourceType              string
 	ImageRef                string
 	RegistryID              string
@@ -126,6 +128,9 @@ type BuildConfig struct {
 	ContainerPort      int
 	MemoryBytes        int64
 	NanoCPUs           int64
+	MemoryLimitMB      int64
+	CPUCores           float64
+	PidsLimit          int64
 	BuildMemoryLimitMB int64
 	UpdatedAt          time.Time
 }
@@ -169,6 +174,9 @@ type Deployment struct {
 	HostPort             int
 	PreviousDeploymentID string
 	Error                string
+	FailureReason        string
+	FailureExitCode      int
+	FailureOOMKilled     bool
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 }

@@ -23,9 +23,20 @@ type fakeBuilder struct {
 	builds    int
 	buildErr  error
 	lastBuild builder.BuildRequest
+	gate      chan struct{}
+	entered   chan struct{}
 }
 
 func (f *fakeBuilder) Fetch(context.Context, builder.FetchRequest) error {
+	if f.entered != nil {
+		select {
+		case f.entered <- struct{}{}:
+		default:
+		}
+	}
+	if f.gate != nil {
+		<-f.gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fetched++
@@ -221,6 +232,52 @@ func TestRollbackProjectUsesPreviousHealthyImage(t *testing.T) {
 	}
 	if stored.ImageRef != old.ImageRef {
 		t.Fatalf("stored image = %q", stored.ImageRef)
+	}
+}
+
+func TestBuildAndDeployCoalescesDuplicatePush(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeLocal)
+	b := &fakeBuilder{gate: make(chan struct{}), entered: make(chan struct{}, 1)}
+	dep := &fakeDeployer{}
+	p := newPipeline(d, b, dep, db.BuildModeLocal)
+	defer p.Wait()
+
+	first, err := p.BuildAndDeploy(context.Background(), project.ID, "same-commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("build did not start")
+	}
+	second, err := p.BuildAndDeploy(context.Background(), project.ID, "same-commit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.ID != first.ID {
+		t.Fatalf("duplicate push created deployment %s, want %s", second.ID, first.ID)
+	}
+	close(b.gate)
+	p.Wait()
+	b.mu.Lock()
+	builds := b.builds
+	b.mu.Unlock()
+	if builds != 1 {
+		t.Fatalf("builds = %d, want 1", builds)
+	}
+	deps, err := d.ListDeployments(context.Background(), project.ID, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := 0
+	for _, item := range deps {
+		if item.CommitSHA == "same-commit" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("duplicate deployments for commit = %d", count)
 	}
 }
 

@@ -370,6 +370,7 @@ type ContainerSpec struct {
 	ContainerPort int
 	MemoryBytes   int64
 	NanoCPUs      int64
+	PidsLimit     int64
 	ExtraNetworks []string
 }
 
@@ -393,6 +394,9 @@ func (s ContainerSpec) validate() error {
 	}
 	if s.MemoryBytes <= 0 || s.NanoCPUs <= 0 {
 		return errors.New("docker: memory and CPU limits are required")
+	}
+	if s.PidsLimit < 0 {
+		return errors.New("docker: pids limit cannot be negative")
 	}
 	if !safeName.MatchString(s.Name) {
 		return fmt.Errorf("docker: invalid container name %q", s.Name)
@@ -448,6 +452,10 @@ func containerConfigs(spec ContainerSpec) (*container.Config, *container.HostCon
 		},
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled},
 		AutoRemove:    false,
+	}
+	if spec.PidsLimit > 0 {
+		pids := spec.PidsLimit
+		host.Resources.PidsLimit = &pids
 	}
 	return cfg, host
 }

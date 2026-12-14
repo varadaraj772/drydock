@@ -24,6 +24,9 @@ export interface BuildConfig {
   container_port: number;
   memory_bytes: number;
   nano_cpus: number;
+  memory_limit_mb: number;
+  cpu_cores: number;
+  pids_limit: number;
   build_memory_limit_mb: number;
 }
 
@@ -43,6 +46,9 @@ export interface Deployment {
   host_port: number;
   previous_deployment_id?: string;
   error?: string;
+  failure_reason?: string;
+  failure_exit_code?: number;
+  failure_oom_killed?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -57,6 +63,8 @@ export interface Project {
   owner_id: string;
   installation_id?: number;
   auto_deploy: boolean;
+  webhook_branch?: string;
+  webhook_enabled: boolean;
   source_type: "git" | "image";
   image_ref?: string;
   registry_id?: string;
