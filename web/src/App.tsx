@@ -9,6 +9,7 @@ import { LoginPage, SetupPage } from "./pages/AuthPages";
 import { ProjectsPage } from "./pages/ProjectsPage";
 import { ProjectPage } from "./pages/ProjectPage";
 import { ServicesPage } from "./pages/ServicesPage";
+import { ImportPage } from "./pages/ImportPage";
 import { GitHubPage } from "./pages/GitHubPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SystemPage } from "./pages/SystemPage";
@@ -125,6 +126,7 @@ export default function App() {
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:id" element={<ProjectPage />} />
           <Route path="/services" element={<ServicesPage />} />
+          <Route path="/import" element={<ImportPage />} />
           <Route path="/github" element={<GitHubPage />} />
           <Route path="/system" element={<SystemPage user={user} />} />
           <Route

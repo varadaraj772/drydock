@@ -29,7 +29,7 @@ import {
   shortCommit,
   shortImage,
 } from "../lib/format";
-import type { Deployment, EnvKey, Project } from "../types";
+import type { Deployment, DomainCheckReport, EnvKey, Project, Registry } from "../types";
 import {
   Button,
   EmptyState,
@@ -47,6 +47,9 @@ import { LogPanel } from "../components/LogPanel";
 type ConfigForm = {
   host: string;
   autoDeploy: boolean;
+  sourceType: "git" | "image";
+  imageRef: string;
+  registryId: string;
   mode: string;
   dockerfilePath: string;
   installCmd: string;
@@ -74,6 +77,9 @@ function formFrom(project: Project): ConfigForm {
   return {
     host: project.route?.host || "",
     autoDeploy: project.auto_deploy,
+    sourceType: project.source_type || "git",
+    imageRef: project.image_ref || "",
+    registryId: project.registry_id || "",
     mode: project.build.mode || "remote",
     dockerfilePath: project.build.dockerfile_path || "Dockerfile",
     installCmd: project.build.install_cmd || "",
@@ -94,6 +100,10 @@ export function ProjectPage() {
   const [project, setProject] = useState<Project | null>(null);
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [envKeys, setEnvKeys] = useState<EnvKey[]>([]);
+  const [registries, setRegistries] = useState<Registry[]>([]);
+  const [domainReport, setDomainReport] = useState<DomainCheckReport | null>(null);
+  const [domainBusy, setDomainBusy] = useState(false);
+  const [expectedIPs, setExpectedIPs] = useState("");
   const [form, setForm] = useState<ConfigForm | null>(null);
   const [tab, setTab] = useState<Tab>("deployments");
   const [selectedDeploymentId, setSelectedDeploymentId] = useState("");
@@ -125,6 +135,15 @@ export function ProjectPage() {
     setEnvKeys(data.env || []);
   }, [id]);
 
+  const loadRegistries = useCallback(async () => {
+    try {
+      const data = await api<{ registries: Registry[] | null }>("/api/registries");
+      setRegistries(data.registries || []);
+    } catch {
+      setRegistries([]);
+    }
+  }, []);
+
   const reload = useCallback(async () => {
     await Promise.all([loadProject(), loadDeployments(), loadEnv()]);
   }, [loadProject, loadDeployments, loadEnv]);
@@ -139,7 +158,7 @@ export function ProjectPage() {
   useEffect(() => {
     let live = true;
     setLoading(true);
-    Promise.all([loadProject(), loadDeployments(), loadEnv()])
+    Promise.all([loadProject(), loadDeployments(), loadEnv(), loadRegistries()])
       .catch((err) => {
         if (live) setError(errorMessage(err));
       })
@@ -149,7 +168,7 @@ export function ProjectPage() {
     return () => {
       live = false;
     };
-  }, [loadProject, loadDeployments, loadEnv]);
+  }, [loadProject, loadDeployments, loadEnv, loadRegistries]);
 
   useEffect(() => {
     if (selectedDeploymentId || deployments.length === 0) return;
@@ -218,6 +237,49 @@ export function ProjectPage() {
     }
   }
 
+  async function deployImage() {
+    if (!form) return;
+    setBusy("deploy-image");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ deployment: Deployment }>(`/api/projects/${id}/deploy-image`, {
+        method: "POST",
+        body: JSON.stringify({ image_ref: form.imageRef }),
+      });
+      setNotice("Image deployment queued through the blue/green release path.");
+      if (result.deployment?.id) setSelectedDeploymentId(result.deployment.id);
+      setTab("logs");
+      await reload();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function checkDomain() {
+    const domain = form?.host?.trim();
+    if (!domain) {
+      setError("Set a route host before running a domain check.");
+      return;
+    }
+    setDomainBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const expected = expectedIPs.trim();
+      const query = new URLSearchParams({ domain });
+      if (expected) query.set("expected_ips", expected);
+      const report = await api<DomainCheckReport>(`/api/domains/check?${query.toString()}`);
+      setDomainReport(report);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setDomainBusy(false);
+    }
+  }
+
   async function saveConfig() {
     if (!project || !form) return;
     setBusy("save");
@@ -234,6 +296,9 @@ export function ProjectPage() {
           branch: project.branch,
           installation_id: project.installation_id,
           auto_deploy: form.autoDeploy,
+          source_type: form.sourceType,
+          image_ref: form.imageRef,
+          registry_id: form.registryId,
           host: form.host,
           build_mode: form.mode,
           dockerfile_path: form.dockerfilePath,
@@ -728,12 +793,168 @@ export function ProjectPage() {
                 )}
               </Panel>
             </div>
+            <Panel
+              title="Domain check"
+              description="Compare DNS answers with this host, probe ports 80 and 443, and inspect the live certificate."
+              actions={
+                <Button
+                  variant="neutral"
+                  icon={<Globe2 className="size-3.5" aria-hidden="true" />}
+                  onClick={checkDomain}
+                  disabled={domainBusy || !form.host.trim()}
+                >
+                  {domainBusy ? "Checking" : "Run check"}
+                </Button>
+              }
+            >
+              <div className="mb-4">
+                <Field
+                  label="Expected IP addresses"
+                  hint="Optional, comma separated. Defaults to this host's non-loopback interface addresses."
+                >
+                  <TextInput
+                    value={expectedIPs}
+                    onChange={(event) => setExpectedIPs(event.target.value)}
+                    placeholder="203.0.113.10, 2001:db8::10"
+                    className="font-mono"
+                  />
+                </Field>
+              </div>
+              {domainReport ? (
+                <div className="space-y-3 text-xs">
+                  <div
+                    className={`rounded-md border px-3 py-2 ${
+                      domainReport.ok
+                        ? "border-emerald-500/20 bg-emerald-500/10 text-emerald-300"
+                        : "border-orange-500/20 bg-orange-500/10 text-orange-300"
+                    }`}
+                  >
+                    {domainReport.ok ? "All checks passed." : "One or more checks need attention."}
+                  </div>
+                  <dl className="grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+                      <dt className="text-zinc-500">DNS</dt>
+                      <dd className="mt-1 text-zinc-300">
+                        A {(domainReport.dns.a || []).join(", ") || "none"}
+                      </dd>
+                      <dd className="text-zinc-300">
+                        AAAA {(domainReport.dns.aaaa || []).join(", ") || "none"}
+                      </dd>
+                      <dd className={domainReport.dns.matches ? "text-emerald-400" : "text-orange-400"}>
+                        {domainReport.dns.matches ? "Matches this host" : "Does not match expected addresses"}
+                      </dd>
+                      {domainReport.dns.error ? <dd className="text-red-400">{domainReport.dns.error}</dd> : null}
+                    </div>
+                    <div className="rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+                      <dt className="text-zinc-500">Ports</dt>
+                      {(domainReport.ports || []).map((port) => (
+                        <dd key={port.port} className={port.open ? "text-emerald-400" : "text-red-400"}>
+                          {port.port}: {port.open ? "open" : "closed"}
+                        </dd>
+                      ))}
+                    </div>
+                    <div className="rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+                      <dt className="text-zinc-500">Caddy</dt>
+                      <dd className={domainReport.caddy.reachable ? "text-emerald-400" : "text-red-400"}>
+                        {!domainReport.caddy.checked
+                          ? "Not checked"
+                          : domainReport.caddy.reachable
+                            ? "Admin API reachable"
+                            : domainReport.caddy.error || "Unreachable"}
+                      </dd>
+                    </div>
+                    <div className="rounded-md border border-zinc-800 bg-zinc-900/40 p-3">
+                      <dt className="text-zinc-500">TLS</dt>
+                      <dd className={domainReport.tls.ready ? "text-emerald-400" : "text-red-400"}>
+                        {domainReport.tls.ready ? "Certificate presented" : domainReport.tls.error || "Not ready"}
+                      </dd>
+                      {domainReport.tls.ready ? (
+                        <>
+                          <dd className="mt-1 break-words text-zinc-400">Issuer: {domainReport.tls.issuer || "unknown"}</dd>
+                          <dd className="break-words text-zinc-400">Subject: {domainReport.tls.subject || "unknown"}</dd>
+                          <dd className="text-zinc-400">
+                            Expires in {domainReport.tls.days_remaining ?? "?"} days
+                          </dd>
+                        </>
+                      ) : null}
+                    </div>
+                  </dl>
+                </div>
+              ) : (
+                <div className="text-xs leading-5 text-zinc-500">
+                  Run a check after the DNS record points at this server. The report is read-only and does not change Caddy.
+                </div>
+              )}
+            </Panel>
             <div className="flex justify-end">{saveButton}</div>
           </div>
         ) : null}
 
         {tab === "build" ? (
           <div className="space-y-4">
+            <Panel
+              title="Source"
+              description="Build from a Git repository or deploy a prebuilt OCI image through the same readiness-gated release path."
+            >
+              <div className="grid gap-4 lg:grid-cols-3">
+                <Field label="Source type">
+                  <Select
+                    value={form.sourceType}
+                    onChange={(event) =>
+                      setForm({ ...form, sourceType: event.target.value as ConfigForm["sourceType"] })
+                    }
+                  >
+                    <option value="git">Git repository</option>
+                    <option value="image">Prebuilt OCI image</option>
+                  </Select>
+                </Field>
+                {form.sourceType === "image" ? (
+                  <>
+                    <Field label="Image reference" hint="For example ghcr.io/owner/app:latest or registry.example.com/app:1.4.">
+                      <TextInput
+                        value={form.imageRef}
+                        onChange={(event) => setForm({ ...form, imageRef: event.target.value })}
+                        placeholder="ghcr.io/owner/app:latest"
+                        className="font-mono"
+                      />
+                    </Field>
+                    <Field label="Registry credential" hint="Optional. Configure registries in Settings.">
+                      <Select
+                        value={form.registryId}
+                        onChange={(event) => setForm({ ...form, registryId: event.target.value })}
+                      >
+                        <option value="">None</option>
+                        {registries.map((registry) => (
+                          <option key={registry.id} value={registry.id}>
+                            {registry.name} ({registry.host})
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  </>
+                ) : (
+                  <div className="lg:col-span-2">
+                    <div className="rounded-md border border-zinc-800 bg-zinc-900/40 px-3 py-3 text-xs leading-5 text-zinc-500">
+                      {project.repo_full_name
+                        ? `Building from ${project.repo_full_name} on branch ${project.branch}.`
+                        : "No repository is connected. Import a repository from the GitHub App page or switch to a prebuilt image."}
+                    </div>
+                  </div>
+                )}
+              </div>
+              {form.sourceType === "image" ? (
+                <div className="mt-4 flex justify-end">
+                  <Button
+                    variant="update"
+                    icon={<Play className="size-4" aria-hidden="true" />}
+                    onClick={deployImage}
+                    disabled={busy === "deploy-image" || !form.imageRef.trim()}
+                  >
+                    {busy === "deploy-image" ? "Deploying" : "Deploy image"}
+                  </Button>
+                </div>
+              ) : null}
+            </Panel>
             <div className="grid items-start gap-4 lg:grid-cols-2">
               <Panel title="Build" description="Dockerfile builds run through BuildKit. Railpack handles zero-config detection.">
                 <div className="space-y-4">

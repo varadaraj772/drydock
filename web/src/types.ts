@@ -57,6 +57,9 @@ export interface Project {
   owner_id: string;
   installation_id?: number;
   auto_deploy: boolean;
+  source_type: "git" | "image";
+  image_ref?: string;
+  registry_id?: string;
   previous_healthy_image_ref?: string;
   previous_healthy_image_id?: string;
   previous_healthy_commit_sha?: string;
@@ -131,4 +134,83 @@ export interface SystemInfo {
   github_connected: boolean;
   panel_domain: string;
   user: User;
+}
+
+export interface Registry {
+  id: string;
+  name: string;
+  host: string;
+  username?: string;
+  password_configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NotificationTarget {
+  id: string;
+  name: string;
+  kind: "generic" | "discord" | "slack" | "telegram";
+  chat_id?: string;
+  enabled: boolean;
+  configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DomainCheckReport {
+  domain: string;
+  generated_at: string;
+  ok: boolean;
+  dns: {
+    a: string[] | null;
+    aaaa: string[] | null;
+    expected: string[] | null;
+    matched: string[] | null;
+    unexpected: string[] | null;
+    matches: boolean;
+    error?: string;
+  };
+  ports: { port: number; open: boolean; error?: string }[] | null;
+  caddy: { checked: boolean; reachable: boolean; error?: string };
+  tls: {
+    ready: boolean;
+    issuer?: string;
+    subject?: string;
+    not_before?: string;
+    not_after?: string;
+    days_remaining?: number;
+    hostname_valid: boolean;
+    chain_valid: boolean;
+    error?: string;
+  };
+}
+
+export interface ComposePreview {
+  services: {
+    name: string;
+    kind: string;
+    source_type: string;
+    image?: string;
+    build: boolean;
+    build_context?: string;
+    dockerfile?: string;
+    ports?: { host?: number; container: number; protocol?: string }[] | null;
+    container_port: number;
+    environment?: string[] | null;
+    volumes?: string[] | null;
+    memory_mb?: number;
+    cpus?: number;
+  }[] | null;
+  addons: {
+    name: string;
+    kind: string;
+    engine: string;
+    image: string;
+    ports?: { host?: number; container: number; protocol?: string }[] | null;
+    environment?: string[] | null;
+    volumes?: string[] | null;
+    memory_mb?: number;
+    cpus?: number;
+  }[] | null;
+  warnings?: string[] | null;
 }

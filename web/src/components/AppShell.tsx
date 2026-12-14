@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Boxes, Database, Github, LogOut, Menu, Server, Settings, X } from "lucide-react";
+import { Boxes, Database, FileInput, Github, LogOut, Menu, Server, Settings, X } from "lucide-react";
 import { api } from "../lib/api";
 import type { User } from "../types";
 import { LogoWithText } from "./Logo";
@@ -8,6 +8,7 @@ import { LogoWithText } from "./Logo";
 const navItems = [
   { to: "/projects", label: "Projects", icon: Boxes },
   { to: "/services", label: "Services", icon: Server },
+  { to: "/import", label: "Import Compose", icon: FileInput },
   { to: "/github", label: "GitHub App", icon: Github },
   { to: "/system", label: "System & GC", icon: Database },
   { to: "/settings", label: "Settings", icon: Settings },
