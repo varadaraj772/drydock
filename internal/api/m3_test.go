@@ -254,6 +254,70 @@ func TestEnvValuesNeverEchoed(t *testing.T) {
 	}
 }
 
+func TestProjectResourceAndWebhookFields(t *testing.T) {
+	env := newEnv(t, nil)
+	rec := env.request(t, http.MethodPost, "/api/projects", map[string]any{
+		"name": "Resource Demo", "slug": "resource-demo", "repo_full_name": "acme/resources",
+		"branch": "main", "host": "resource.example.com", "build_mode": db.BuildModeRemote,
+		"health_path": "/", "container_port": 3000,
+		"memory_limit_mb": 768, "cpu_cores": 1.5, "pids_limit": 256,
+		"webhook_branch": "release", "webhook_secret": "hook-secret",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create project = %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "hook-secret") {
+		t.Fatalf("webhook secret echoed: %s", rec.Body.String())
+	}
+	var resp struct {
+		Project map[string]any `json:"project"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	projectID := resp.Project["id"].(string)
+	build, err := env.db.GetBuildConfig(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.MemoryLimitMB != 768 || build.MemoryBytes != 768<<20 ||
+		build.CPUCores != 1.5 || build.NanoCPUs != 1_500_000_000 || build.PidsLimit != 256 {
+		t.Fatalf("stored resource limits = %+v", build)
+	}
+	project, err := env.db.GetProject(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.WebhookBranch != "release" || len(project.WebhookSecretEnc) == 0 {
+		t.Fatalf("stored webhook metadata = %+v", project)
+	}
+	if bytes.Contains(project.WebhookSecretEnc, []byte("hook-secret")) {
+		t.Fatal("webhook secret stored in plaintext")
+	}
+	plain, err := env.manager.OpenInstance(secrets.ProjectWebhookSecretName(projectID), "webhook_secret", project.WebhookSecretEnc)
+	if err != nil || string(plain) != "hook-secret" {
+		t.Fatalf("webhook secret = %q err = %v", plain, err)
+	}
+	if redacted := env.manager.Redactor().RedactString("hook-secret"); redacted == "hook-secret" {
+		t.Fatal("webhook secret is missing from the redaction index")
+	}
+
+	// Legacy byte/nano fields remain accepted.
+	rec = env.request(t, http.MethodPatch, "/api/projects/"+projectID, map[string]any{
+		"name": "Resource Demo", "slug": "resource-demo", "branch": "main",
+		"repo_full_name": "acme/resources", "host": "resource.example.com",
+		"build_mode": db.BuildModeRemote, "health_path": "/", "container_port": 3000,
+		"memory_bytes": 1073741824, "nano_cpus": 2000000000, "pids_limit": 64,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("legacy update = %d %s", rec.Code, rec.Body.String())
+	}
+	build, _ = env.db.GetBuildConfig(context.Background(), projectID)
+	if build.MemoryLimitMB != 1024 || build.CPUCores != 2 || build.PidsLimit != 64 {
+		t.Fatalf("legacy resource update = %+v", build)
+	}
+}
+
 func TestGitHubManifestConversionHandler(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -321,8 +385,12 @@ func configureWebhookApp(t *testing.T, env *testEnv, secret string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pemEnc, err := env.manager.SealInstance("github_app_pem", "pem", []byte("test-pem"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := env.db.UpsertGitHubApp(context.Background(), db.GitHubApp{
-		ID: "default", AppID: 1, Slug: "drydock", PEMEnc: []byte{1}, WebhookSecretEnc: enc,
+		ID: "default", AppID: 1, Slug: "drydock", PEMEnc: pemEnc, WebhookSecretEnc: enc,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +459,74 @@ func TestGitHubWebhookHMACAndQueue(t *testing.T) {
 	deps, _ = env.db.ListDeployments(context.Background(), projectID, 10)
 	if len(deps) != 1 {
 		t.Fatalf("replay created duplicate deployment: %d", len(deps))
+	}
+}
+
+func TestGitHubWebhookPerAppSecretBranchAndCoalescing(t *testing.T) {
+	env := newEnv(t, func(d *db.DB, m *secrets.Manager, o *api.Options) {
+		o.Pipeline = pipeline.New(pipeline.Options{DB: d, Secrets: m})
+	})
+	configureWebhookApp(t, env, "global-secret")
+
+	project := env.createProject(t, "acme/per-app", "main", db.BuildModeRemote, "app.example.com")
+	projectID := project["id"].(string)
+	rec := env.request(t, http.MethodPatch, "/api/projects/"+projectID, map[string]any{
+		"name": project["name"], "slug": project["slug"], "branch": "main",
+		"repo_full_name": "acme/per-app", "host": "app.example.com",
+		"build_mode": db.BuildModeRemote, "health_path": "/", "container_port": 3000,
+		"webhook_branch": "release", "webhook_secret": "per-app-secret",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update webhook = %d %s", rec.Code, rec.Body.String())
+	}
+	var updated struct {
+		Project map[string]any `json:"project"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	if updated.Project["webhook_enabled"] != true || updated.Project["webhook_branch"] != "release" {
+		t.Fatalf("webhook configuration = %+v", updated.Project)
+	}
+
+	body := []byte(`{"ref":"refs/heads/release","after":"abc123","repository":{"full_name":"acme/per-app"},"installation":{"id":7}}`)
+	send := func(path, delivery, signature string, payload []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-GitHub-Event", "push")
+		req.Header.Set("X-GitHub-Delivery", delivery)
+		req.Header.Set("X-Hub-Signature-256", signature)
+		rec := httptest.NewRecorder()
+		env.handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	if rec := send("/webhooks/github", "per-app-1", "sha256=00", body); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad per-app signature = %d", rec.Code)
+	}
+	if rec := send("/webhooks/github", "per-app-2", github.SignBody([]byte("per-app-secret"), body), body); rec.Code != http.StatusAccepted {
+		t.Fatalf("per-app webhook = %d %s", rec.Code, rec.Body.String())
+	}
+	// Duplicate commit and a different delivery must coalesce into the queued build.
+	if rec := send("/webhooks/github", "per-app-3", github.SignBody([]byte("per-app-secret"), body), body); rec.Code != http.StatusAccepted {
+		t.Fatalf("duplicate webhook = %d %s", rec.Code, rec.Body.String())
+	}
+	deps, err := env.db.ListDeployments(context.Background(), projectID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deps) != 1 || deps[0].Status != db.DeployQueued {
+		t.Fatalf("coalesced deployments = %+v", deps)
+	}
+
+	// The project branch filter overrides the default project branch.
+	other := []byte(`{"ref":"refs/heads/main","after":"def456","repository":{"full_name":"acme/per-app"},"installation":{"id":7}}`)
+	if rec := send("/webhooks/github", "per-app-4", github.SignBody([]byte("per-app-secret"), other), other); rec.Code != http.StatusAccepted {
+		t.Fatalf("filtered webhook = %d", rec.Code)
+	}
+	deps, _ = env.db.ListDeployments(context.Background(), projectID, 10)
+	if len(deps) != 1 {
+		t.Fatalf("branch-filtered push created deployment: %+v", deps)
 	}
 }
 

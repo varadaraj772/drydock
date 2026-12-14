@@ -18,6 +18,7 @@ func testSpec() ContainerSpec {
 		ContainerPort: 3000,
 		MemoryBytes:   256 << 20,
 		NanoCPUs:      500_000_000,
+		PidsLimit:     128,
 	}
 }
 
@@ -52,6 +53,9 @@ func TestContainerConfigsEnforceIsolation(t *testing.T) {
 	}
 	if host.NanoCPUs != spec.NanoCPUs {
 		t.Fatalf("nano cpus = %d", host.NanoCPUs)
+	}
+	if host.PidsLimit == nil || *host.PidsLimit != 128 {
+		t.Fatalf("pids limit = %v", host.PidsLimit)
 	}
 	if host.NetworkMode != container.NetworkMode(spec.NetworkName) {
 		t.Fatalf("network = %q", host.NetworkMode)
@@ -96,6 +100,7 @@ func TestSpecValidationRequiresLimits(t *testing.T) {
 		"no network": func(s *ContainerSpec) { s.NetworkName = "" },
 		"no memory":  func(s *ContainerSpec) { s.MemoryBytes = 0 },
 		"no cpu":     func(s *ContainerSpec) { s.NanoCPUs = 0 },
+		"bad pids":   func(s *ContainerSpec) { s.PidsLimit = -1 },
 		"bad name":   func(s *ContainerSpec) { s.Name = "../escape" },
 	} {
 		t.Run(name, func(t *testing.T) {

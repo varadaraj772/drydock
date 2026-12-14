@@ -22,16 +22,19 @@ func userDTO(u *db.User) userDTOType {
 }
 
 type buildDTO struct {
-	Mode           string `json:"mode"`
-	DockerfilePath string `json:"dockerfile_path"`
-	InstallCmd     string `json:"install_cmd"`
-	BuildCmd       string `json:"build_cmd"`
-	StartCmd       string `json:"start_cmd"`
-	OutputDir      string `json:"output_dir"`
-	HealthPath     string `json:"health_path"`
-	ContainerPort  int    `json:"container_port"`
-	MemoryBytes    int64  `json:"memory_bytes"`
-	NanoCPUs       int64  `json:"nano_cpus"`
+	Mode           string  `json:"mode"`
+	DockerfilePath string  `json:"dockerfile_path"`
+	InstallCmd     string  `json:"install_cmd"`
+	BuildCmd       string  `json:"build_cmd"`
+	StartCmd       string  `json:"start_cmd"`
+	OutputDir      string  `json:"output_dir"`
+	HealthPath     string  `json:"health_path"`
+	ContainerPort  int     `json:"container_port"`
+	MemoryBytes    int64   `json:"memory_bytes"`
+	NanoCPUs       int64   `json:"nano_cpus"`
+	MemoryLimitMB  int64   `json:"memory_limit_mb"`
+	CPUCores       float64 `json:"cpu_cores"`
+	PidsLimit      int64   `json:"pids_limit"`
 }
 
 func buildDTOFrom(b *db.BuildConfig) buildDTO {
@@ -43,6 +46,7 @@ func buildDTOFrom(b *db.BuildConfig) buildDTO {
 		BuildCmd: b.BuildCmd, StartCmd: b.StartCmd, OutputDir: b.OutputDir,
 		HealthPath: b.HealthPath, ContainerPort: b.ContainerPort,
 		MemoryBytes: b.MemoryBytes, NanoCPUs: b.NanoCPUs,
+		MemoryLimitMB: b.MemoryLimitMB, CPUCores: b.CPUCores, PidsLimit: b.PidsLimit,
 	}
 }
 
@@ -69,6 +73,9 @@ type deploymentDTO struct {
 	HostPort             int       `json:"host_port"`
 	PreviousDeploymentID string    `json:"previous_deployment_id,omitempty"`
 	Error                string    `json:"error,omitempty"`
+	FailureReason        string    `json:"failure_reason,omitempty"`
+	FailureExitCode      int       `json:"failure_exit_code,omitempty"`
+	FailureOOMKilled     bool      `json:"failure_oom_killed,omitempty"`
 	CreatedAt            time.Time `json:"created_at"`
 	UpdatedAt            time.Time `json:"updated_at"`
 }
@@ -81,7 +88,8 @@ func deploymentDTOFrom(d *db.Deployment) deploymentDTO {
 		ID: d.ID, ProjectID: d.ProjectID, Status: d.Status, CommitSHA: d.CommitSHA,
 		ImageRef: d.ImageRef, ImageID: d.ImageID, ContainerID: d.ContainerID,
 		HostPort: d.HostPort, PreviousDeploymentID: d.PreviousDeploymentID,
-		Error: d.Error, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
+		Error: d.Error, FailureReason: d.FailureReason, FailureExitCode: d.FailureExitCode,
+		FailureOOMKilled: d.FailureOOMKilled, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt,
 	}
 }
 
@@ -95,6 +103,8 @@ type projectDTO struct {
 	OwnerID        string         `json:"owner_id"`
 	InstallationID *int64         `json:"installation_id,omitempty"`
 	AutoDeploy     bool           `json:"auto_deploy"`
+	WebhookBranch  string         `json:"webhook_branch,omitempty"`
+	WebhookEnabled bool           `json:"webhook_enabled"`
 	Build          buildDTO       `json:"build"`
 	Route          *routeDTO      `json:"route,omitempty"`
 	Active         *deploymentDTO `json:"active_deployment,omitempty"`
@@ -106,7 +116,9 @@ func projectDTOFrom(p *db.Project, build *db.BuildConfig, route *db.Route, activ
 	dto := projectDTO{
 		ID: p.ID, Name: p.Name, Slug: p.Slug, RepoURL: p.RepoURL, RepoFullName: p.RepoFullName,
 		Branch: p.Branch, OwnerID: p.OwnerID, InstallationID: p.InstallationID,
-		AutoDeploy: p.AutoDeploy, Build: buildDTOFrom(build), Route: routeDTOFrom(route),
+		AutoDeploy: p.AutoDeploy, WebhookBranch: p.WebhookBranch,
+		WebhookEnabled: len(p.WebhookSecretEnc) > 0,
+		Build:          buildDTOFrom(build), Route: routeDTOFrom(route),
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}
 	if active != nil {

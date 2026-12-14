@@ -8,7 +8,7 @@ import (
 )
 
 // TestMigrationsFromV1 builds a genuine version 1 database, applies the v2
-// backfill, then lets Open run the v3 auth migration.
+// backfill, then lets Open run the v3 auth and v4 reliability migrations.
 func TestMigrationsFromV1(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "drydock.db")
 	raw, err := sql.Open("sqlite", path)
@@ -32,6 +32,11 @@ func TestMigrationsFromV1(t *testing.T) {
 		VALUES ('env_legacy','prj_legacy','LEGACY_KEY',x'0102',1,?,?)`, now, now); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := raw.Exec(`INSERT INTO project_build_configs
+		(project_id, memory_bytes, nano_cpus, updated_at)
+		VALUES ('prj_legacy', 1073741824, 2000000000, ?)`, now); err != nil {
+		t.Fatal(err)
+	}
 	run(migrations[1])
 	if _, err := raw.Exec(`PRAGMA user_version = 2`); err != nil {
 		t.Fatal(err)
@@ -46,8 +51,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 3 {
-		t.Fatalf("schema version = %d, want 3", version)
+	if version != 4 {
+		t.Fatalf("schema version = %d, want 4", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -58,5 +63,12 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	if _, err := database.GetUserByEmail(context.Background(), "missing@example.com"); err == nil {
 		t.Fatal("user lookup should fail on empty database")
+	}
+	build, err := database.GetBuildConfig(context.Background(), "prj_legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if build.MemoryLimitMB != 1024 || build.CPUCores != 2 || build.PidsLimit != 0 {
+		t.Fatalf("backfilled resource limits = %+v", build)
 	}
 }

@@ -50,6 +50,35 @@ export function relativeTime(value?: string): string {
   return formatter.format(Math.round(seconds / 2592000), "month");
 }
 
+export function deploymentFailure(deployment: {
+  failure_reason?: string;
+  failure_exit_code?: number;
+  failure_oom_killed?: boolean;
+}): string {
+  if (!deployment.failure_reason) return "";
+  if (deployment.failure_oom_killed) {
+    return deployment.failure_exit_code
+      ? `OOM killed (exit ${deployment.failure_exit_code})`
+      : "OOM killed";
+  }
+  switch (deployment.failure_reason) {
+    case "exit_code":
+      return `Exited with code ${deployment.failure_exit_code ?? "unknown"}`;
+    case "restart_loop":
+      return "Restart loop";
+    case "health_probe":
+      return "Health probe failed";
+    case "proxy_switch":
+      return "Caddy swap failed";
+    case "inspect_failed":
+      return "Container inspect failed";
+    case "stability_interrupted":
+      return "Stability watch interrupted";
+    default:
+      return deployment.failure_reason.replaceAll("_", " ");
+  }
+}
+
 export function formatDuration(start?: string, end?: string): string {
   if (!start || !end) return "n/a";
   const from = new Date(start).getTime();

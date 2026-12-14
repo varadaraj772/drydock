@@ -178,6 +178,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/github/installations/{id}/repos", s.admin(s.handleGitHubRepos))
 	mux.Handle("GET /api/github/installations/{id}/repos/{owner}/{repo}/branches", s.admin(s.handleGitHubBranches))
 	mux.HandleFunc("POST /api/webhooks/github", s.handleGitHubWebhook)
+	mux.HandleFunc("POST /webhooks/github", s.handleGitHubWebhook)
 	mux.HandleFunc("POST /api/webhooks/build", s.handleBuildWebhook)
 
 	mux.Handle("GET /api/projects", s.protect(s.handleListProjects))

@@ -8,7 +8,8 @@ import (
 )
 
 const deploymentColumns = `id, project_id, status, commit_sha, image_ref, image_id,
-	container_id, host_port, COALESCE(previous_deployment_id, ''), error, created_at, updated_at`
+	container_id, host_port, COALESCE(previous_deployment_id, ''), error,
+	failure_reason, failure_exit_code, failure_oom_killed, created_at, updated_at`
 
 // CreateDeployment inserts a deployment in QUEUED when no status is set.
 func (d *DB) CreateDeployment(ctx context.Context, dep *Deployment) error {
@@ -31,10 +32,12 @@ func (d *DB) CreateDeployment(ctx context.Context, dep *Deployment) error {
 	dep.UpdatedAt = parseOrZero(now)
 	_, err := d.writer.ExecContext(ctx, `INSERT INTO deployments
 		(id, project_id, status, commit_sha, image_ref, image_id, container_id, host_port,
-		 previous_deployment_id, error, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 previous_deployment_id, error, failure_reason, failure_exit_code,
+		 failure_oom_killed, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		dep.ID, dep.ProjectID, dep.Status, dep.CommitSHA, dep.ImageRef, dep.ImageID,
-		dep.ContainerID, dep.HostPort, nullableString(dep.PreviousDeploymentID), dep.Error, now, now)
+		dep.ContainerID, dep.HostPort, nullableString(dep.PreviousDeploymentID), dep.Error,
+		dep.FailureReason, dep.FailureExitCode, boolInt(dep.FailureOOMKilled), now, now)
 	if err != nil {
 		return fmt.Errorf("db: create deployment: %w", err)
 	}
@@ -55,10 +58,12 @@ func (d *DB) UpdateDeployment(ctx context.Context, dep *Deployment) error {
 	dep.UpdatedAt = parseOrZero(Now())
 	res, err := d.writer.ExecContext(ctx, `UPDATE deployments SET
 		status = ?, commit_sha = ?, image_ref = ?, image_id = ?, container_id = ?,
-		host_port = ?, previous_deployment_id = ?, error = ?, updated_at = ?
+		host_port = ?, previous_deployment_id = ?, error = ?, failure_reason = ?,
+		failure_exit_code = ?, failure_oom_killed = ?, updated_at = ?
 		WHERE id = ?`,
 		dep.Status, dep.CommitSHA, dep.ImageRef, dep.ImageID, dep.ContainerID,
-		dep.HostPort, nullableString(dep.PreviousDeploymentID), dep.Error, Now(), dep.ID)
+		dep.HostPort, nullableString(dep.PreviousDeploymentID), dep.Error,
+		dep.FailureReason, dep.FailureExitCode, boolInt(dep.FailureOOMKilled), Now(), dep.ID)
 	if err != nil {
 		return fmt.Errorf("db: update deployment: %w", err)
 	}
@@ -128,15 +133,18 @@ func (d *DB) ListDeployments(ctx context.Context, projectID string, limit int) (
 func scanDeployment(row interface{ Scan(...any) error }) (*Deployment, error) {
 	var dep Deployment
 	var created, updated string
+	var oomKilled int
 	err := row.Scan(&dep.ID, &dep.ProjectID, &dep.Status, &dep.CommitSHA, &dep.ImageRef,
 		&dep.ImageID, &dep.ContainerID, &dep.HostPort, &dep.PreviousDeploymentID,
-		&dep.Error, &created, &updated)
+		&dep.Error, &dep.FailureReason, &dep.FailureExitCode, &oomKilled,
+		&created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: deployment", ErrNotFound)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("db: scan deployment: %w", err)
 	}
+	dep.FailureOOMKilled = oomKilled != 0
 	dep.CreatedAt = parseOrZero(created)
 	dep.UpdatedAt = parseOrZero(updated)
 	return &dep, nil
@@ -328,17 +336,19 @@ func (d *DB) RestoreProject(ctx context.Context, p Project) (*Project, error) {
 	case err == nil:
 		p.ID = existingID
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET name = ?, slug = ?, repo_url = ?,
-			repo_full_name = ?, branch = ?, installation_id = ?, auto_deploy = ?, updated_at = ? WHERE id = ?`,
+			repo_full_name = ?, branch = ?, installation_id = ?, auto_deploy = ?,
+			webhook_branch = ?, updated_at = ? WHERE id = ?`,
 			p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
-			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, p.ID); err != nil {
+			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.WebhookBranch, now, p.ID); err != nil {
 			return nil, fmt.Errorf("db: restore update project: %w", err)
 		}
 	case errors.Is(err, sql.ErrNoRows):
 		if _, err := tx.ExecContext(ctx, `INSERT INTO projects
-			(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id, installation_id, auto_deploy, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?)`,
+			(id, name, slug, repo_url, repo_full_name, branch, repo_dir, owner_id,
+			 installation_id, auto_deploy, webhook_branch, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?, ?)`,
 			p.ID, p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
-			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), now, now); err != nil {
+			nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.WebhookBranch, now, now); err != nil {
 			return nil, fmt.Errorf("db: restore insert project: %w", err)
 		}
 	default:

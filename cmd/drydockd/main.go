@@ -53,6 +53,9 @@ func run() error {
 		setupTokenF = fs.String("setup-token-file", cfg.SetupTokenFile, "setup token file")
 		publicURL   = fs.String("public-url", cfg.PublicURL, "public panel URL")
 		railpackBin = fs.String("railpack", cfg.RailpackBin, "railpack binary")
+		healthWait  = fs.Duration("health-timeout", deploy.DefaultHealthTimeout, "candidate readiness timeout")
+		healthPoll  = fs.Duration("health-interval", deploy.DefaultHealthInterval, "candidate readiness poll interval")
+		stability   = fs.Duration("stability-window", deploy.DefaultStabilityWindow, "post-switch stability window")
 		logLevel    = fs.String("log-level", "info", "log level")
 		showVersion = fs.Bool("version", false, "print version and exit")
 	)
@@ -162,7 +165,11 @@ func run() error {
 	dockerCancel()
 
 	collector := gc.New(database, dockerClient, gc.Options{DataPath: cfg.DataDir, Retain: 3, Logger: logger})
-	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
+	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{
+		HealthTimeout:   *healthWait,
+		HealthInterval:  *healthPoll,
+		StabilityWindow: *stability,
+	})
 	deployer.Pruner = gc.DeployPruner{Collector: collector}
 
 	githubAPI := os.Getenv("DRYDOCK_GITHUB_API")

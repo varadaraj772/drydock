@@ -38,6 +38,7 @@ type Project struct {
 	Branch         string `toml:"branch"`
 	InstallationID *int64 `toml:"installation_id,omitempty"`
 	AutoDeploy     *bool  `toml:"auto_deploy,omitempty"`
+	WebhookBranch  string `toml:"webhook_branch,omitempty"`
 	Build          Build  `toml:"build"`
 	Route          *Route `toml:"route,omitempty"`
 	Env            []Env  `toml:"env,omitempty"`
@@ -45,16 +46,19 @@ type Project struct {
 
 // Build holds non-secret build and runtime overrides.
 type Build struct {
-	Mode           string `toml:"mode"`
-	DockerfilePath string `toml:"dockerfile_path"`
-	InstallCmd     string `toml:"install_cmd"`
-	BuildCmd       string `toml:"build_cmd"`
-	StartCmd       string `toml:"start_cmd"`
-	OutputDir      string `toml:"output_dir"`
-	HealthPath     string `toml:"health_path"`
-	ContainerPort  int    `toml:"container_port"`
-	MemoryBytes    int64  `toml:"memory_bytes"`
-	NanoCPUs       int64  `toml:"nano_cpus"`
+	Mode           string  `toml:"mode"`
+	DockerfilePath string  `toml:"dockerfile_path"`
+	InstallCmd     string  `toml:"install_cmd"`
+	BuildCmd       string  `toml:"build_cmd"`
+	StartCmd       string  `toml:"start_cmd"`
+	OutputDir      string  `toml:"output_dir"`
+	HealthPath     string  `toml:"health_path"`
+	ContainerPort  int     `toml:"container_port"`
+	MemoryBytes    int64   `toml:"memory_bytes,omitempty"`
+	NanoCPUs       int64   `toml:"nano_cpus,omitempty"`
+	MemoryLimitMB  int64   `toml:"memory_limit_mb,omitempty"`
+	CPUCores       float64 `toml:"cpu_cores,omitempty"`
+	PidsLimit      int64   `toml:"pids_limit,omitempty"`
 }
 
 // Route is the public hostname binding.
@@ -93,6 +97,7 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 			Branch:         p.Branch,
 			InstallationID: p.InstallationID,
 			AutoDeploy:     &autoDeploy,
+			WebhookBranch:  p.WebhookBranch,
 			Build: Build{
 				Mode:           cfg.BuildMode,
 				DockerfilePath: cfg.DockerfilePath,
@@ -104,6 +109,9 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 				ContainerPort:  cfg.ContainerPort,
 				MemoryBytes:    cfg.MemoryBytes,
 				NanoCPUs:       cfg.NanoCPUs,
+				MemoryLimitMB:  cfg.MemoryLimitMB,
+				CPUCores:       cfg.CPUCores,
+				PidsLimit:      cfg.PidsLimit,
 			},
 		}
 		if route, err := database.GetRoute(ctx, p.ID); err == nil {
@@ -293,6 +301,7 @@ func (r *Restorer) Restore(ctx context.Context, s Snapshot) (Report, error) {
 			Branch:         p.Branch,
 			InstallationID: p.InstallationID,
 			AutoDeploy:     autoDeploy,
+			WebhookBranch:  p.WebhookBranch,
 		})
 		if err != nil {
 			errs = append(errs, fmt.Errorf("restore project %s: %w", p.Slug, err))
@@ -313,6 +322,9 @@ func (r *Restorer) Restore(ctx context.Context, s Snapshot) (Report, error) {
 			ContainerPort:  p.Build.ContainerPort,
 			MemoryBytes:    p.Build.MemoryBytes,
 			NanoCPUs:       p.Build.NanoCPUs,
+			MemoryLimitMB:  p.Build.MemoryLimitMB,
+			CPUCores:       p.Build.CPUCores,
+			PidsLimit:      p.Build.PidsLimit,
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("restore build %s: %w", p.Slug, err))
 			continue
@@ -381,7 +393,8 @@ func validate(s Snapshot) error {
 		if p.Build.ContainerPort < 0 || p.Build.ContainerPort > 65535 {
 			return fmt.Errorf("state: project %s has an invalid container port", p.Slug)
 		}
-		if p.Build.MemoryBytes < 0 || p.Build.NanoCPUs < 0 {
+		if p.Build.MemoryBytes < 0 || p.Build.NanoCPUs < 0 ||
+			p.Build.MemoryLimitMB < 0 || p.Build.CPUCores < 0 || p.Build.PidsLimit < 0 {
 			return fmt.Errorf("state: project %s has negative resource limits", p.Slug)
 		}
 		if p.InstallationID != nil && *p.InstallationID < 0 {

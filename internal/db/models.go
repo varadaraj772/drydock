@@ -27,18 +27,20 @@ const (
 
 // Project is a deployable application.
 type Project struct {
-	ID             string
-	Name           string
-	Slug           string
-	RepoURL        string
-	RepoFullName   string
-	Branch         string
-	RepoDir        string
-	OwnerID        string
-	InstallationID *int64
-	AutoDeploy     bool
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID               string
+	Name             string
+	Slug             string
+	RepoURL          string
+	RepoFullName     string
+	Branch           string
+	RepoDir          string
+	OwnerID          string
+	InstallationID   *int64
+	AutoDeploy       bool
+	WebhookBranch    string
+	WebhookSecretEnc []byte
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
 }
 
 // BuildConfig holds per-project build and runtime overrides. Empty override
@@ -55,6 +57,9 @@ type BuildConfig struct {
 	ContainerPort  int
 	MemoryBytes    int64
 	NanoCPUs       int64
+	MemoryLimitMB  int64
+	CPUCores       float64
+	PidsLimit      int64
 	UpdatedAt      time.Time
 }
 
@@ -97,6 +102,9 @@ type Deployment struct {
 	HostPort             int
 	PreviousDeploymentID string
 	Error                string
+	FailureReason        string
+	FailureExitCode      int
+	FailureOOMKilled     bool
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 }

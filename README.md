@@ -133,7 +133,8 @@ Verified at commit `de915a3`.
 drydock serve [daemon flags]     Run the daemon
 drydock doctor                   Check the host, key, database and Caddy socket
 drydock export [flags]           Write drydock.toml and optional encrypted bundle
-drydock restore [flags]          Reconcile drydock.toml into SQLite
+drydock restore [flags]          Reconcile TOML or restore a SQLite snapshot
+drydock backup [flags]           Write an online SQLite snapshot
 drydock upgrade [flags]          Install a newer GitHub release
 drydock version                  Print build information
 drydock help                     Show help
@@ -147,13 +148,22 @@ drydock doctor
 drydock export --out /var/lib/drydock/drydock.toml
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
+drydock backup --out /var/lib/drydock/drydock-backup.db
+drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock upgrade --version v0.1.0
 drydock upgrade --no-restart
 ```
 
 `drydock serve` executes the sibling `drydockd` binary and forwards all flags.
 `drydock upgrade` verifies the release SHA-256 checksums before replacing both
-binaries and restarting `drydockd`.
+binaries and restarting `drydockd`. `drydock backup` uses SQLite `VACUUM INTO`
+and is safe while `drydockd` is serving traffic. Stop `drydockd` before restoring
+a database snapshot. Keep the master encryption key separate from both the
+database and the snapshot; encrypted secrets cannot be restored without it.
+
+Readiness polling defaults to a 60-second timeout and 1-second interval, with a
+30-second post-switch stability window. `drydockd` exposes `--health-timeout`,
+`--health-interval` and `--stability-window` for constrained hosts.
 
 ## Configuration
 
@@ -184,6 +194,11 @@ Installer-only variables:
 | `CADDY_VERSION` | Caddy release version |
 | `CADDY_SHA256` | required when overriding the default Caddy version |
 
+Per-project runtime caps are stored as `memory_limit_mb`, `cpu_cores` and
+`pids_limit`. Drydock maps them to Docker `Memory` / `MemorySwap`, `NanoCPUs`
+and `PidsLimit` when creating a candidate. Setting `pids_limit` to `0` leaves
+the Docker default in place.
+
 ## Security
 
 - Secrets are encrypted with AES-256-GCM and bound to their logical record
@@ -200,7 +215,8 @@ Installer-only variables:
   explicit memory and CPU limits, and publish only on loopback.
 - Project and log routes enforce admin or project-membership checks.
 - GitHub webhooks use constant-time HMAC-SHA256 verification and delivery
-  replay protection.
+  replay protection. Projects may use an encrypted per-app webhook secret and
+  branch filter instead of the instance-wide GitHub App secret.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the threat model, residual risks
 and vulnerability reporting instructions.

@@ -143,6 +143,11 @@ func (m *Manager) DeleteEnv(ctx context.Context, projectID, key string) error {
 	return m.refreshIndex(ctx)
 }
 
+// ProjectWebhookSecretName is the stable name for a project's push secret.
+func ProjectWebhookSecretName(projectID string) string {
+	return "project_webhook:" + projectID
+}
+
 // PutInstanceSecret encrypts a named instance secret (GitHub PEM, tokens).
 func (m *Manager) PutInstanceSecret(ctx context.Context, name, kind string, value []byte) error {
 	if name == "" {
@@ -253,6 +258,13 @@ func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
 			plain, err := m.cipher.Open(v.ValueEnc, envAAD(p.ID, v.Key))
 			if err != nil {
 				return nil, fmt.Errorf("secrets: decrypt env %s/%s during refresh: %w", p.ID, v.Key, err)
+			}
+			values = append(values, string(plain))
+		}
+		if len(p.WebhookSecretEnc) > 0 {
+			plain, err := m.OpenInstance(ProjectWebhookSecretName(p.ID), "webhook_secret", p.WebhookSecretEnc)
+			if err != nil {
+				return nil, fmt.Errorf("secrets: decrypt webhook %s during refresh: %w", p.ID, err)
 			}
 			values = append(values, string(plain))
 		}

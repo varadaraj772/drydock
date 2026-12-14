@@ -100,5 +100,6 @@ func (d *DB) ListProjectsForUser(ctx context.Context, userID string) ([]Project,
 func prefixedProjectColumns(alias string) string {
 	return fmt.Sprintf(`%[1]s.id, %[1]s.name, %[1]s.slug, %[1]s.repo_url, %[1]s.repo_full_name,
 		%[1]s.branch, %[1]s.repo_dir, COALESCE(%[1]s.owner_id, ''), COALESCE(%[1]s.installation_id, 0),
-		%[1]s.auto_deploy, %[1]s.created_at, %[1]s.updated_at`, alias)
+		%[1]s.auto_deploy, COALESCE(%[1]s.webhook_branch, ''), %[1]s.webhook_secret_enc,
+		%[1]s.created_at, %[1]s.updated_at`, alias)
 }

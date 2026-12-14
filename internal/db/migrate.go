@@ -184,6 +184,19 @@ var migrations = [][]string{
 			processed_at    TEXT NOT NULL
 		)`,
 	},
+	// 4: per-app resource caps, webhook overrides and structured failure data
+	{
+		`ALTER TABLE project_build_configs ADD COLUMN memory_limit_mb INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE project_build_configs ADD COLUMN cpu_cores REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE project_build_configs ADD COLUMN pids_limit INTEGER NOT NULL DEFAULT 0`,
+		`UPDATE project_build_configs SET memory_limit_mb = memory_bytes / 1048576 WHERE memory_limit_mb = 0`,
+		`UPDATE project_build_configs SET cpu_cores = nano_cpus / 1000000000.0 WHERE cpu_cores = 0`,
+		`ALTER TABLE projects ADD COLUMN webhook_branch TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE projects ADD COLUMN webhook_secret_enc BLOB`,
+		`ALTER TABLE deployments ADD COLUMN failure_reason TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE deployments ADD COLUMN failure_exit_code INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE deployments ADD COLUMN failure_oom_killed INTEGER NOT NULL DEFAULT 0`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {
