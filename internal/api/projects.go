@@ -20,6 +20,20 @@ import (
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
+func (s *Server) validateRegistry(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	if s.registries == nil {
+		return errors.New("registry credentials are not configured")
+	}
+	if _, err := s.registries.Get(ctx, id); err != nil {
+		return fmt.Errorf("registry %s was not found", id)
+	}
+	return nil
+}
+
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	projects, err := s.db.ListProjectsForUser(r.Context(), currentUser(r).ID)
 	if err != nil {
@@ -49,6 +63,9 @@ type projectUpsertRequest struct {
 	Host           string `json:"host"`
 	InstallationID *int64 `json:"installation_id"`
 	AutoDeploy     *bool  `json:"auto_deploy"`
+	SourceType     string `json:"source_type"`
+	ImageRef       string `json:"image_ref"`
+	RegistryID     string `json:"registry_id"`
 
 	BuildMode          string `json:"build_mode"`
 	DockerfilePath     string `json:"dockerfile_path"`
@@ -106,6 +123,23 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "build_mode must be local or remote"})
 		return
 	}
+	req.SourceType = strings.TrimSpace(req.SourceType)
+	if req.SourceType == "" {
+		req.SourceType = db.SourceGit
+	}
+	req.ImageRef = strings.TrimSpace(req.ImageRef)
+	if req.SourceType != db.SourceGit && req.SourceType != db.SourceImage {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source_type must be git or image"})
+		return
+	}
+	if req.SourceType == db.SourceImage && req.ImageRef == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "image_ref is required for image projects"})
+		return
+	}
+	if err := s.validateRegistry(r.Context(), req.RegistryID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	build, err := buildFromRequest(req, "")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -124,6 +158,9 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 	project.RepoFullName = repoFull
 	project.InstallationID = req.InstallationID
+	project.SourceType = req.SourceType
+	project.ImageRef = req.ImageRef
+	project.RegistryID = strings.TrimSpace(req.RegistryID)
 	if req.AutoDeploy != nil {
 		project.AutoDeploy = *req.AutoDeploy
 	}
@@ -237,6 +274,32 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 		project.RepoFullName = repoFullNameFromURL(project.RepoURL)
 	}
 	project.Branch = strings.TrimSpace(req.Branch)
+	sourceType := strings.TrimSpace(req.SourceType)
+	if sourceType == "" {
+		sourceType = project.SourceType
+	}
+	if sourceType == "" {
+		sourceType = db.SourceGit
+	}
+	if sourceType != db.SourceGit && sourceType != db.SourceImage {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "source_type must be git or image"})
+		return
+	}
+	imageRef := strings.TrimSpace(req.ImageRef)
+	if imageRef == "" && sourceType == db.SourceImage {
+		imageRef = project.ImageRef
+	}
+	if sourceType == db.SourceImage && imageRef == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "image_ref is required for image projects"})
+		return
+	}
+	if err := s.validateRegistry(r.Context(), req.RegistryID); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	project.SourceType = sourceType
+	project.ImageRef = imageRef
+	project.RegistryID = strings.TrimSpace(req.RegistryID)
 	if req.InstallationID != nil {
 		project.InstallationID = req.InstallationID
 	}
@@ -469,10 +532,16 @@ func (s *Server) handleTriggerDeployment(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	ctx := r.Context()
+	project, err := s.db.GetProject(ctx, id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
 	var dep *db.Deployment
-	var err error
 	if strings.TrimSpace(req.ImageRef) != "" {
 		dep, err = s.pipeline.DeployImage(ctx, id, strings.TrimSpace(req.ImageRef), strings.TrimSpace(req.CommitSHA))
+	} else if project.SourceType == db.SourceImage {
+		dep, err = s.pipeline.DeployProjectImage(ctx, id)
 	} else {
 		dep, err = s.pipeline.BuildAndDeploy(ctx, id, strings.TrimSpace(req.CommitSHA))
 	}
@@ -484,8 +553,63 @@ func (s *Server) handleTriggerDeployment(w http.ResponseWriter, r *http.Request)
 			})
 			return
 		}
+		if errors.Is(err, pipeline.ErrImageProject) {
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "this project deploys a prebuilt image; set an image reference or use the deploy-image endpoint",
+				"code":  "image_project",
+			})
+			return
+		}
 		s.serverError(w, err)
 		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"deployment": deploymentDTOFrom(dep)})
+}
+
+type deployImageRequest struct {
+	ImageRef string `json:"image_ref"`
+}
+
+func (s *Server) handleDeployImage(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !s.projectAccess(w, r, id) {
+		return
+	}
+	if s.pipeline == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "deployment engine is not configured"})
+		return
+	}
+	var req deployImageRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	imageRef := strings.TrimSpace(req.ImageRef)
+	project, err := s.db.GetProject(r.Context(), id)
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if imageRef == "" {
+		imageRef = strings.TrimSpace(project.ImageRef)
+	}
+	if imageRef == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "image_ref is required"})
+		return
+	}
+	dep, err := s.pipeline.DeployImage(r.Context(), id, imageRef, "")
+	if err != nil {
+		s.serverError(w, err)
+		return
+	}
+	if imageRef != project.ImageRef || project.SourceType != db.SourceImage {
+		project.ImageRef = imageRef
+		project.SourceType = db.SourceImage
+		if err := s.db.UpdateProject(r.Context(), project); err != nil {
+			s.log.Warn("record deployed image reference failed", "project", id, "err", err)
+		}
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"deployment": deploymentDTOFrom(dep)})
 }

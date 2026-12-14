@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,12 +19,16 @@ import (
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/deploy"
 	"github.com/varadaraj772/drydock/internal/logstream"
+	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/redact"
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
 // ErrRemoteBuild indicates a remote-mode project must be deployed by CI.
 var ErrRemoteBuild = errors.New("pipeline: project uses remote builds")
+
+// ErrImageProject indicates an image-source project cannot be source-built.
+var ErrImageProject = errors.New("pipeline: project deploys a prebuilt image")
 
 // ErrNoPreviousImage indicates there is no stable rollback checkpoint.
 var ErrNoPreviousImage = errors.New("pipeline: no previous healthy image available")
@@ -59,6 +64,16 @@ type ServiceProvider interface {
 	EnvForProject(ctx context.Context, projectID string) ([]string, error)
 }
 
+// RegistryProvider resolves encrypted registry credentials for image pulls.
+type RegistryProvider interface {
+	AuthForProject(ctx context.Context, project *db.Project) (string, error)
+}
+
+// Notifier delivers deployment lifecycle events.
+type Notifier interface {
+	Enqueue(notify.Event)
+}
+
 // Options wires the pipeline.
 type Options struct {
 	DB       *db.DB
@@ -67,6 +82,8 @@ type Options struct {
 	Deployer Deployer
 	Tokens   TokenSource
 	Services ServiceProvider
+	Registry RegistryProvider
+	Notifier Notifier
 	Hub      *logstream.Hub
 	DataDir  string
 	Logger   *slog.Logger
@@ -81,6 +98,8 @@ type Pipeline struct {
 	deployer Deployer
 	tokens   TokenSource
 	services ServiceProvider
+	registry RegistryProvider
+	notifier Notifier
 	hub      *logstream.Hub
 	dataDir  string
 	log      *slog.Logger
@@ -104,7 +123,8 @@ func New(opts Options) *Pipeline {
 	}
 	return &Pipeline{
 		db: opts.DB, secrets: opts.Secrets, builder: opts.Builder, deployer: opts.Deployer,
-		tokens: opts.Tokens, services: opts.Services, hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
+		tokens: opts.Tokens, services: opts.Services, registry: opts.Registry, notifier: opts.Notifier,
+		hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
 		root: opts.RootCtx, locks: make(map[string]*sync.Mutex),
 	}
 }
@@ -120,6 +140,9 @@ func (p *Pipeline) BuildAndDeploy(ctx context.Context, projectID, commit string)
 	project, cfg, err := p.projectConfig(ctx, projectID)
 	if err != nil {
 		return nil, err
+	}
+	if project.SourceType == db.SourceImage {
+		return nil, ErrImageProject
 	}
 	if cfg.BuildMode == db.BuildModeRemote {
 		return nil, ErrRemoteBuild
@@ -160,6 +183,18 @@ func (p *Pipeline) DeployImage(ctx context.Context, projectID, imageRef, commit 
 	}
 	p.start(func() { p.runDeploy(projectID, dep.ID) })
 	return dep, nil
+}
+
+// DeployProjectImage deploys the project's configured prebuilt image.
+func (p *Pipeline) DeployProjectImage(ctx context.Context, projectID string) (*db.Deployment, error) {
+	project, err := p.db.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(project.ImageRef) == "" {
+		return nil, errors.New("pipeline: project has no image reference")
+	}
+	return p.DeployImage(ctx, projectID, project.ImageRef, "")
 }
 
 // QueueRemote records a push and waits for the CI image webhook.
@@ -378,6 +413,62 @@ func (p *Pipeline) runDeployLocked(projectID, deploymentID string) {
 	} else {
 		p.writeLog(projectID, deploymentID, "Deployment active")
 	}
+	p.emitDeploymentEvent(projectID, deploymentID)
+}
+
+// emitDeploymentEvent sends a terminal deployment outcome to notification
+// targets. The call is non-blocking.
+func (p *Pipeline) emitDeploymentEvent(projectID, deploymentID string) {
+	if p.notifier == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dep, err := p.db.GetDeployment(ctx, deploymentID)
+	if err != nil {
+		p.log.Warn("load deployment for notification failed", "deployment", deploymentID, "err", err)
+		return
+	}
+	project, err := p.db.GetProject(ctx, projectID)
+	if err != nil {
+		p.log.Warn("load project for notification failed", "project", projectID, "err", err)
+		return
+	}
+	name := ""
+	switch dep.Status {
+	case db.DeployActive:
+		name = notify.EventDeploySucceeded
+	case db.DeployRolledBack:
+		name = notify.EventDeployRolledBack
+	case db.DeployFailed:
+		name = notify.EventDeployFailed
+	default:
+		return
+	}
+	event := notify.Event{
+		Name:      name,
+		Timestamp: time.Now().UTC(),
+		Project:   notify.Project{ID: project.ID, Name: project.Name, Slug: project.Slug},
+		Deployment: notify.Deployment{
+			ID: dep.ID, Status: dep.Status, ImageRef: dep.ImageRef,
+			CommitSHA: dep.CommitSHA, Error: dep.Error,
+		},
+	}
+	if dep.Status != db.DeployActive {
+		stage, message := splitStage(dep.Error)
+		event.Diagnostics = &notify.Diagnostics{
+			Stage: stage, Error: message, ContainerID: dep.ContainerID, HostPort: dep.HostPort,
+		}
+	}
+	p.notifier.Enqueue(event)
+}
+
+func splitStage(message string) (string, string) {
+	stage, rest, ok := strings.Cut(message, ": ")
+	if !ok {
+		return "deploy", message
+	}
+	return stage, rest
 }
 
 func (p *Pipeline) projectConfig(ctx context.Context, projectID string) (*db.Project, *db.BuildConfig, error) {
@@ -393,6 +484,18 @@ func (p *Pipeline) projectConfig(ctx context.Context, projectID string) (*db.Pro
 }
 
 func (p *Pipeline) registryAuth(ctx context.Context, project *db.Project) string {
+	if p.registry != nil && strings.TrimSpace(project.RegistryID) != "" {
+		auth, err := p.registry.AuthForProject(ctx, project)
+		if err != nil {
+			p.log.Warn("registry credential failed", "project", project.ID, "registry", project.RegistryID, "err", err)
+			return ""
+		}
+		return auth
+	}
+	return p.githubRegistryAuth(ctx, project)
+}
+
+func (p *Pipeline) githubRegistryAuth(ctx context.Context, project *db.Project) string {
 	if p.tokens == nil || project.InstallationID == nil || *project.InstallationID == 0 {
 		return ""
 	}
@@ -429,6 +532,7 @@ func (p *Pipeline) failBuild(deploymentID string, cause error) {
 		dep.Error = cause.Error()
 		_ = p.db.UpdateDeployment(ctx, dep)
 		p.writeLog(dep.ProjectID, deploymentID, "Failed: "+cause.Error())
+		p.emitDeploymentEvent(dep.ProjectID, deploymentID)
 	} else {
 		p.log.Error("record build failure", "deployment", deploymentID, "err", err)
 	}

@@ -28,7 +28,9 @@ import (
 	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/gc"
 	"github.com/varadaraj772/drydock/internal/github"
+	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
+	"github.com/varadaraj772/drydock/internal/registry"
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
@@ -36,15 +38,17 @@ const setupTokenSetting = "setup_token_hash"
 
 // Options wires the API server.
 type Options struct {
-	DB       *db.DB
-	Secrets  *secrets.Manager
-	Caddy    *caddy.Client
-	Docker   *docker.Client
-	Pipeline *pipeline.Pipeline
-	Services *addons.Manager
-	GC       *gc.Collector
-	Version  string
-	Logger   *slog.Logger
+	DB         *db.DB
+	Secrets    *secrets.Manager
+	Caddy      *caddy.Client
+	Docker     *docker.Client
+	Pipeline   *pipeline.Pipeline
+	Services   *addons.Manager
+	Registries *registry.Manager
+	Notifier   *notify.Manager
+	GC         *gc.Collector
+	Version    string
+	Logger     *slog.Logger
 
 	SetupToken     string
 	SetupTokenFile string
@@ -60,16 +64,18 @@ type Options struct {
 
 // Server is the HTTP API.
 type Server struct {
-	db       *db.DB
-	secrets  *secrets.Manager
-	caddy    *caddy.Client
-	docker   *docker.Client
-	pipeline *pipeline.Pipeline
-	services *addons.Manager
-	gc       *gc.Collector
-	version  string
-	log      *slog.Logger
-	opts     Options
+	db         *db.DB
+	secrets    *secrets.Manager
+	caddy      *caddy.Client
+	docker     *docker.Client
+	pipeline   *pipeline.Pipeline
+	services   *addons.Manager
+	registries *registry.Manager
+	notifier   *notify.Manager
+	gc         *gc.Collector
+	version    string
+	log        *slog.Logger
+	opts       Options
 
 	sessions *auth.Sessions
 	limiter  *auth.RateLimiter
@@ -97,19 +103,21 @@ func New(opts Options) (*Server, error) {
 		opts.HTTPClient = &http.Client{Timeout: 25 * time.Second}
 	}
 	s := &Server{
-		db:       opts.DB,
-		secrets:  opts.Secrets,
-		caddy:    opts.Caddy,
-		docker:   opts.Docker,
-		pipeline: opts.Pipeline,
-		services: opts.Services,
-		gc:       opts.GC,
-		version:  opts.Version,
-		log:      opts.Logger,
-		opts:     opts,
-		sessions: auth.NewSessions(opts.DB),
-		limiter:  auth.NewRateLimiter(5, 15*time.Minute),
-		http:     opts.HTTPClient,
+		db:         opts.DB,
+		secrets:    opts.Secrets,
+		caddy:      opts.Caddy,
+		docker:     opts.Docker,
+		pipeline:   opts.Pipeline,
+		services:   opts.Services,
+		registries: opts.Registries,
+		notifier:   opts.Notifier,
+		gc:         opts.GC,
+		version:    opts.Version,
+		log:        opts.Logger,
+		opts:       opts,
+		sessions:   auth.NewSessions(opts.DB),
+		limiter:    auth.NewRateLimiter(5, 15*time.Minute),
+		http:       opts.HTTPClient,
 	}
 	if err := s.prepareSetup(context.Background()); err != nil {
 		return nil, err
@@ -185,6 +193,19 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/state/export", s.admin(s.handleStateExport))
 	mux.Handle("POST /api/state/restore", s.admin(s.handleStateRestore))
 
+	mux.Handle("GET /api/registries", s.admin(s.handleListRegistries))
+	mux.Handle("POST /api/registries", s.admin(s.handleCreateRegistry))
+	mux.Handle("PATCH /api/registries/{id}", s.admin(s.handleUpdateRegistry))
+	mux.Handle("DELETE /api/registries/{id}", s.admin(s.handleDeleteRegistry))
+	mux.Handle("GET /api/notifications", s.admin(s.handleListNotifications))
+	mux.Handle("POST /api/notifications", s.admin(s.handleCreateNotification))
+	mux.Handle("PATCH /api/notifications/{id}", s.admin(s.handleUpdateNotification))
+	mux.Handle("DELETE /api/notifications/{id}", s.admin(s.handleDeleteNotification))
+	mux.Handle("POST /api/notifications/{id}/test", s.admin(s.handleTestNotification))
+	mux.Handle("GET /api/domains/check", s.admin(s.handleDomainCheck))
+	mux.Handle("POST /api/compose/preview", s.admin(s.handleComposePreview))
+	mux.Handle("POST /api/compose/apply", s.admin(s.handleComposeApply))
+
 	mux.Handle("GET /api/github/status", s.protect(s.handleGitHubStatus))
 	mux.Handle("GET /api/github/manifest", s.admin(s.handleGitHubManifest))
 	mux.Handle("GET /api/github/callback", s.admin(s.handleGitHubCallback))
@@ -205,6 +226,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/projects/{id}/route", s.protect(s.handlePutRoute))
 	mux.Handle("GET /api/projects/{id}/deployments", s.protect(s.handleListDeployments))
 	mux.Handle("POST /api/projects/{id}/deployments", s.protect(s.handleTriggerDeployment))
+	mux.Handle("POST /api/projects/{id}/deploy-image", s.protect(s.handleDeployImage))
 	mux.Handle("GET /api/projects/{id}/workflow", s.protect(s.handleWorkflow))
 	mux.Handle("POST /api/projects/{id}/rollback", s.protect(s.handleProjectRollback))
 	mux.Handle("GET /api/projects/{id}/services", s.protect(s.handleProjectServices))

@@ -26,7 +26,9 @@ import (
 	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/gc"
 	"github.com/varadaraj772/drydock/internal/github"
+	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
+	"github.com/varadaraj772/drydock/internal/registry"
 	"github.com/varadaraj772/drydock/internal/secrets"
 	"github.com/varadaraj772/drydock/internal/state"
 )
@@ -164,6 +166,8 @@ func run() error {
 
 	collector := gc.New(database, dockerClient, gc.Options{DataPath: cfg.DataDir, Retain: 3, Logger: logger})
 	serviceManager := addons.New(database, dockerClient, manager, logger)
+	registryManager := registry.New(database, manager)
+	notifier := notify.New(database, manager, nil, logger)
 	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
 	deployer.Pruner = gc.DeployPruner{Collector: collector}
 
@@ -178,6 +182,8 @@ func run() error {
 		Deployer: deployer,
 		Tokens:   githubTokens{db: database, secrets: manager, apiBase: githubAPI, http: &http.Client{Timeout: 25 * time.Second}},
 		Services: serviceManager,
+		Registry: registryManager,
+		Notifier: notifier,
 		DataDir:  cfg.DataDir,
 		Logger:   logger,
 		RootCtx:  ctx,
@@ -191,6 +197,8 @@ func run() error {
 		Docker:         dockerClient,
 		Pipeline:       pipe,
 		Services:       serviceManager,
+		Registries:     registryManager,
+		Notifier:       notifier,
 		GC:             collector,
 		Version:        buildinfo.Version,
 		Logger:         logger,

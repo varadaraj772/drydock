@@ -43,6 +43,10 @@ Commands:
   export     Write drydock.toml topology and optional encrypted secrets
   restore    Reconcile drydock.toml into SQLite
   rollback   Redeploy the last healthy image without rebuilding
+  deploy-image  Deploy a prebuilt OCI image to a project
+  domain     Check DNS, ports, Caddy and TLS for a domain
+  import     Preview or apply a Docker Compose file
+  mcp        Serve Model Context Protocol tools over stdio
   service    Manage optional database services
   upgrade    Install a newer drydock release
   version    Print build information
@@ -91,6 +95,14 @@ func run(args []string) error {
 		return restoreCmd(cfg, rest)
 	case "rollback":
 		return rollbackCmd(cfg, rest)
+	case "deploy-image":
+		return deployImageCmd(cfg, rest)
+	case "domain":
+		return domainCmd(cfg, rest)
+	case "import":
+		return importCmd(cfg, rest)
+	case "mcp":
+		return mcpCmd(cfg, rest)
 	case "service":
 		return serviceCmd(cfg, rest)
 	default:

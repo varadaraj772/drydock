@@ -9,12 +9,15 @@ import (
 	"os"
 	"time"
 
+	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/caddy"
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/deploy"
 	"github.com/varadaraj772/drydock/internal/docker"
+	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
+	"github.com/varadaraj772/drydock/internal/registry"
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
@@ -58,7 +61,10 @@ func rollbackCmd(cfg config.Config, args []string) error {
 	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{})
 	pipe := pipeline.New(pipeline.Options{
 		DB: database, Secrets: secretManager, Deployer: deployer,
-		DataDir: cfg.DataDir, RootCtx: ctx, Logger: slog.Default(),
+		Services: addons.New(database, dockerClient, secretManager, slog.Default()),
+		Registry: registry.New(database, secretManager),
+		Notifier: notify.New(database, secretManager, nil, slog.Default()),
+		DataDir:  cfg.DataDir, RootCtx: ctx, Logger: slog.Default(),
 	})
 
 	project, err := database.GetProject(ctx, fs.Arg(0))

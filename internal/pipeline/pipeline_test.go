@@ -12,6 +12,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/builder"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/deploy"
+	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/redact"
 )
@@ -43,23 +44,38 @@ func (f *fakeBuilder) Build(_ context.Context, req builder.BuildRequest) (*build
 }
 
 type fakeDeployer struct {
-	mu   sync.Mutex
-	reqs []deploy.Request
-	ch   chan deploy.Request
-	err  error
+	mu     sync.Mutex
+	reqs   []deploy.Request
+	ch     chan deploy.Request
+	err    error
+	db     *db.DB
+	status string
 }
 
-func (f *fakeDeployer) Deploy(_ context.Context, req deploy.Request) (*db.Deployment, error) {
+func (f *fakeDeployer) Deploy(ctx context.Context, req deploy.Request) (*db.Deployment, error) {
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
 	if f.ch != nil {
 		f.ch <- req
 	}
+	status := f.status
+	if status == "" {
+		status = db.DeployActive
+	}
+	if f.db != nil {
+		if dep, err := f.db.GetDeployment(ctx, req.DeploymentID); err == nil {
+			dep.Status = status
+			if f.err != nil {
+				dep.Error = f.err.Error()
+			}
+			_ = f.db.UpdateDeployment(ctx, dep)
+		}
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
-	return &db.Deployment{ID: req.DeploymentID, ProjectID: req.ProjectID, Status: db.DeployActive}, nil
+	return &db.Deployment{ID: req.DeploymentID, ProjectID: req.ProjectID, Status: status}, nil
 }
 
 type fakeServices struct{}
@@ -266,6 +282,138 @@ func TestRemoteModeRequiresCI(t *testing.T) {
 		t.Fatal("remote deploy not started")
 	}
 	p2.Wait()
+}
+
+type fakeNotifier struct {
+	mu     sync.Mutex
+	events []notify.Event
+}
+
+func (f *fakeNotifier) Enqueue(event notify.Event) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.events = append(f.events, event)
+}
+
+func (f *fakeNotifier) snapshot() []notify.Event {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]notify.Event(nil), f.events...)
+}
+
+type fakeRegistry struct {
+	auth string
+}
+
+func (f fakeRegistry) AuthForProject(context.Context, *db.Project) (string, error) {
+	return f.auth, nil
+}
+
+func TestImageProjectRejectsSourceBuild(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeLocal)
+	project.SourceType = db.SourceImage
+	project.ImageRef = "ghcr.io/acme/app:1"
+	if err := d.UpdateProject(context.Background(), project); err != nil {
+		t.Fatal(err)
+	}
+	p := newPipeline(d, &fakeBuilder{}, &fakeDeployer{}, db.BuildModeLocal)
+	if _, err := p.BuildAndDeploy(context.Background(), project.ID, "abc"); !errors.Is(err, pipeline.ErrImageProject) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestDeployProjectImageUsesRegistryAuth(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeRemote)
+	project.SourceType = db.SourceImage
+	project.ImageRef = "ghcr.io/acme/app:2"
+	project.RegistryID = "reg_test"
+	if err := d.UpdateProject(context.Background(), project); err != nil {
+		t.Fatal(err)
+	}
+	deployer := &fakeDeployer{db: d, ch: make(chan deploy.Request, 1)}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: deployer,
+		Registry: fakeRegistry{auth: "registry-auth"}, DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	created, err := p.DeployProjectImage(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-deployer.ch:
+		if req.RegistryAuth != "registry-auth" {
+			t.Fatalf("registry auth = %q", req.RegistryAuth)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deploy not called")
+	}
+	p.Wait()
+	stored, err := d.GetDeployment(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.ImageRef != "ghcr.io/acme/app:2" {
+		t.Fatalf("image ref = %q", stored.ImageRef)
+	}
+}
+
+func TestDeploymentNotifications(t *testing.T) {
+	cases := []struct {
+		name       string
+		deployer   *fakeDeployer
+		wantEvent  string
+		wantStage  string
+		wantStatus string
+	}{
+		{
+			name:       "succeeded",
+			deployer:   &fakeDeployer{},
+			wantEvent:  notify.EventDeploySucceeded,
+			wantStatus: db.DeployActive,
+		},
+		{
+			name: "failed",
+			deployer: &fakeDeployer{
+				err: errors.New("health check: connection refused"), status: db.DeployFailed,
+			},
+			wantEvent: notify.EventDeployFailed, wantStage: "health check", wantStatus: db.DeployFailed,
+		},
+		{
+			name: "rolled back",
+			deployer: &fakeDeployer{
+				err: errors.New("post-switch stability: restart loop"), status: db.DeployRolledBack,
+			},
+			wantEvent: notify.EventDeployRolledBack, wantStage: "post-switch stability", wantStatus: db.DeployRolledBack,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d, project, _ := fixture(t, db.BuildModeRemote)
+			tc.deployer.db = d
+			notifier := &fakeNotifier{}
+			p := pipeline.New(pipeline.Options{
+				DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: tc.deployer,
+				Notifier: notifier, DataDir: tTemp(), RootCtx: context.Background(),
+			})
+			if _, err := p.DeployImage(context.Background(), project.ID, "ghcr.io/acme/app:3", ""); err != nil {
+				t.Fatal(err)
+			}
+			p.Wait()
+			events := notifier.snapshot()
+			if len(events) != 1 {
+				t.Fatalf("events = %+v", events)
+			}
+			event := events[0]
+			if event.Name != tc.wantEvent || event.Deployment.Status != tc.wantStatus {
+				t.Fatalf("unexpected event: %+v", event)
+			}
+			if tc.wantStage != "" {
+				if event.Diagnostics == nil || event.Diagnostics.Stage != tc.wantStage {
+					t.Fatalf("diagnostics = %+v", event.Diagnostics)
+				}
+			}
+		})
+	}
 }
 
 func TestRollbackCreatesNewDeployment(t *testing.T) {

@@ -97,6 +97,9 @@ type projectDTO struct {
 	OwnerID                  string         `json:"owner_id"`
 	InstallationID           *int64         `json:"installation_id,omitempty"`
 	AutoDeploy               bool           `json:"auto_deploy"`
+	SourceType               string         `json:"source_type"`
+	ImageRef                 string         `json:"image_ref,omitempty"`
+	RegistryID               string         `json:"registry_id,omitempty"`
 	PreviousHealthyImageRef  string         `json:"previous_healthy_image_ref,omitempty"`
 	PreviousHealthyImageID   string         `json:"previous_healthy_image_id,omitempty"`
 	PreviousHealthyCommitSHA string         `json:"previous_healthy_commit_sha,omitempty"`
@@ -107,11 +110,21 @@ type projectDTO struct {
 	UpdatedAt                time.Time      `json:"updated_at"`
 }
 
+func sourceType(value string) string {
+	if value == "" {
+		return db.SourceGit
+	}
+	return value
+}
+
 func projectDTOFrom(p *db.Project, build *db.BuildConfig, route *db.Route, active *db.Deployment) projectDTO {
 	dto := projectDTO{
 		ID: p.ID, Name: p.Name, Slug: p.Slug, RepoURL: p.RepoURL, RepoFullName: p.RepoFullName,
 		Branch: p.Branch, OwnerID: p.OwnerID, InstallationID: p.InstallationID,
 		AutoDeploy:               p.AutoDeploy,
+		SourceType:               sourceType(p.SourceType),
+		ImageRef:                 p.ImageRef,
+		RegistryID:               p.RegistryID,
 		PreviousHealthyImageRef:  p.PreviousHealthyImageRef,
 		PreviousHealthyImageID:   p.PreviousHealthyImageID,
 		PreviousHealthyCommitSHA: p.PreviousHealthyCommit,
