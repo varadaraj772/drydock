@@ -1,0 +1,34 @@
+# Drydock
+
+> Drydock is an open-source (MIT) single-node self-hosted PaaS written in Go. One static binary coordinates Docker and Caddy over Unix sockets to build from Git or deploy prebuilt images with zero-downtime blue/green releases, automatic rollback and AES-256-GCM encrypted secrets. Idle memory is about 19 MB. It targets one Debian or Ubuntu server (amd64 or arm64), such as a small VPS.
+
+Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for a single server. It is not a multi-server cluster manager.
+
+## Key facts
+
+- Single static Go binary with the React dashboard embedded; SQLite (WAL) storage; no Postgres, Redis, Node, PHP or JVM on the host.
+- Docker Engine and Caddy are the only host services. Caddy is driven through its Admin API on a Unix socket; no Caddyfile editing.
+- Blue/green deploys: readiness probe, atomic upstream swap, 30-second stability window, automatic rollback on crash, OOM or restart loop.
+- Deploy sources: Git builds (Dockerfile or Railpack), remote CI through GitHub Actions, prebuilt OCI images, Compose import.
+- Optional PostgreSQL, Redis and MongoDB add-ons with encrypted credentials and named volumes.
+- Secrets encrypted at rest with AES-256-GCM; log redaction before storage; per-project webhook secrets.
+- Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments.
+- License: MIT. Current release: v0.2.0.
+
+## Install
+
+`curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh`
+
+## Links
+
+- [Landing page](https://drydock.varada.me/): overview, quickstart, comparison, FAQ
+- [Full text version for LLMs](https://drydock.varada.me/llms-full.txt): consolidated documentation
+- [GitHub repository](https://github.com/varadaraj772/drydock): source code, README and issues
+- [README](https://github.com/varadaraj772/drydock/blob/main/README.md): architecture, CLI, API and configuration
+- [Changelog](https://github.com/varadaraj772/drydock/blob/main/CHANGELOG.md): release history
+- [Releases](https://github.com/varadaraj772/drydock/releases): binaries and checksums
+- [Security policy](https://github.com/varadaraj772/drydock/blob/main/docs/SECURITY.md)
+
+## Optional
+
+- [VPS smoke test](https://github.com/varadaraj772/drydock/blob/main/docs/VPS_SMOKE_TEST.md): end-to-end verification on a fresh server

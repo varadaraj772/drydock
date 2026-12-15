@@ -28,3 +28,6 @@ web/dist/*
 *.out
 coverage.out
 npm-debug.log*
+
+# Landing page CSS build
+site-build/node_modules/

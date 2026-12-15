@@ -1,0 +1,11 @@
+{
+  "name": "drydock-site-build",
+  "private": true,
+  "description": "Builds site/assets/tailwind.css for the landing page. Run: npm ci && npm run build",
+  "scripts": {
+    "build": "tailwindcss -c tailwind.config.js -i input.css -o ../site/assets/tailwind.css --minify"
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}
