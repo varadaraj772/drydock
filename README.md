@@ -1,5 +1,12 @@
 # Drydock
 
+[![CI](https://github.com/varadaraj772/drydock/actions/workflows/ci.yml/badge.svg)](https://github.com/varadaraj772/drydock/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/varadaraj772/drydock)](https://github.com/varadaraj772/drydock/releases)
+[![Go version](https://img.shields.io/github/go-mod/go-version/varadaraj772/drydock)](go.mod)
+[![License: MIT](https://img.shields.io/github/license/varadaraj772/drydock)](LICENSE)
+
+**[Website](https://drydock.varada.me)** · [Releases](https://github.com/varadaraj772/drydock/releases) · [Changelog](CHANGELOG.md) · [Security](docs/SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
 Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
 builds applications from a Git repository or deploys a prebuilt OCI image, runs
 them in hardened Docker containers, routes traffic through Caddy, and gives you

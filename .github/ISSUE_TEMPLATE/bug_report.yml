@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in Drydock is not working as documented
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For security vulnerabilities do not use this form; see [docs/SECURITY.md](https://github.com/varadaraj772/drydock/blob/main/docs/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Drydock version
+      description: Output of `drydock version` or the release tag.
+      placeholder: v0.2.0
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: Host OS and architecture
+      placeholder: Ubuntu 24.04 amd64
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you expected and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics and logs
+      description: Output of `drydock doctor --json` and relevant deployment logs. Remove secrets before pasting.
+      render: shell

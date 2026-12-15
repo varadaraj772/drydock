@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use Drydock, please cite it as below."
+title: "Drydock"
+abstract: "Single-node self-hosted PaaS written in Go: one static binary coordinating Docker and Caddy with blue/green deploys, automatic rollback and encrypted secrets."
+type: software
+authors:
+  - alias: "varadaraj772"
+repository-code: "https://github.com/varadaraj772/drydock"
+url: "https://drydock.varada.me/"
+license: MIT
+version: "0.2.0"
+date-released: "2026-12-14"
+keywords:
+  - paas
+  - self-hosted
+  - docker
+  - caddy
+  - golang
