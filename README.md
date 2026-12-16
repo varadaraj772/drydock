@@ -7,6 +7,13 @@
 
 **[Website](https://drydock.varada.me)** · [Releases](https://github.com/varadaraj772/drydock/releases) · [Changelog](CHANGELOG.md) · [Security](docs/SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
+## Sponsors
+
+<a href="https://thelemail.com/" target="_blank" rel="noopener">
+  <img src="https://thelemail.com/favicon-dark.svg" width="18" height="18" alt="" loading="lazy" />
+  <strong>Thelemail</strong> sponsors email hosting for Drydock.
+</a>
+
 Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
 builds applications from a Git repository or deploys a prebuilt OCI image, runs
 them in hardened Docker containers, routes traffic through Caddy, and gives you
@@ -647,10 +654,6 @@ Release material:
 <a href="https://opensourcealternative.dev/" target="_blank" rel="noopener">
   <img src="https://opensourcealternative.dev/badges/listed.svg" alt="Listed on Open Source Alternative" loading="lazy" />
 </a>
-
-## Sponsors
-
-Email hosting for Drydock is sponsored by [Thelemail](https://thelemail.com/).
 
 ## License
 
