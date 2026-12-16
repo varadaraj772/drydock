@@ -648,6 +648,10 @@ Release material:
   <img src="https://opensourcealternative.dev/badges/listed.svg" alt="Listed on Open Source Alternative" loading="lazy" />
 </a>
 
+## Sponsors
+
+Email hosting for Drydock is sponsored by [Thelemail](https://thelemail.com/).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
