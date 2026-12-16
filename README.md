@@ -5,6 +5,10 @@
 [![Go version](https://img.shields.io/github/go-mod/go-version/varadaraj772/drydock)](go.mod)
 [![License: MIT](https://img.shields.io/github/license/varadaraj772/drydock)](LICENSE)
 
+<a href="https://peerpush.com/p/drydock-krau" target="_blank" rel="noopener">
+  <img src="https://peerpush.com/p/drydock-krau/badge.png" alt="Drydock on PeerPush" width="230" height="65" loading="lazy" style="width: 230px; height: auto;" />
+</a>
+
 **[Website](https://drydock.varada.me)** · [Releases](https://github.com/varadaraj772/drydock/releases) · [Changelog](CHANGELOG.md) · [Security](docs/SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
