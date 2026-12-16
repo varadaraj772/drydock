@@ -250,9 +250,45 @@ printf '%s\n' \
   | sudo drydock mcp
 ```
 
-Confirm the response lists the ten tools and does not contain secret values.
+Confirm the response lists the twelve tools, including `reload_project` and
+`get_project_metrics`, and does not contain secret values.
 
-## 11. Cleanup
+## 11. Verify v0.2.2 operations
+
+Verify config-only reload:
+
+1. Deploy a project and confirm it reaches `ACTIVE`.
+2. Change an environment variable without rebuilding the image.
+3. Run `sudo drydock reload PROJECT` or click `Reload Config` in the dashboard.
+4. Confirm the new deployment reuses the local image ID, swaps the Caddy
+   upstream after readiness, reaches `ACTIVE`, and the new environment value is
+   visible to the container.
+
+Verify scheduled backups and pruning:
+
+1. In Settings, enable scheduled backups with interval `@hourly` or `24h`,
+   retention `2` and service dumps enabled.
+2. Click `Run backup now` and confirm a timestamped SQLite snapshot plus native
+   service dump files appear in the backup directory.
+3. Run `sudo drydock backup list` and
+   `sudo drydock backup prune --keep 1`, then confirm only the newest set
+   remains and unrelated files are untouched.
+4. Confirm `sudo drydock doctor` reports the last backup status and the
+   Settings page shows recent snapshots.
+
+Verify metrics and crash timelines:
+
+1. Open the project overview and confirm CPU and memory RSS sparklines render
+   for the `1h`, `6h` and `24h` windows.
+2. Trigger a deploy, reload and failed stability rollback, then confirm
+   `deploy`, `reload`, `rollback`, `oom_kill` and `exit` markers appear in the
+   timeline or recent events list.
+3. Call `GET /api/projects/<id>/metrics?window=1h` and confirm the response has
+   summary statistics, samples, events and a truncation flag.
+4. Call MCP `get_project_metrics` and confirm the response is redacted and
+   returns summary statistics plus recent crash and rollback events.
+
+## 12. Cleanup
 
 If this is a disposable test VPS:
 

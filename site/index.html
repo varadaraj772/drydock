@@ -42,7 +42,7 @@
         "name": "Drydock",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux",
-        "softwareVersion": "0.2.1",
+        "softwareVersion": "0.2.2",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://drydock.varada.me/",
         "codeRepository": "https://github.com/varadaraj772/drydock",
@@ -107,6 +107,14 @@
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "Database services are opt-in Postgres, Redis or MongoDB containers on the internal bridge with named volumes and encrypted credentials. drydock import previews a Compose migration and classifies database images as add-ons. Nothing is created until apply is supplied."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do config reloads, scheduled backups and metrics work?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "drydock reload reuses the active or checkpointed local image for a zero-downtime config and secret refresh without rebuilding or pulling. A built-in scheduler writes VACUUM INTO SQLite snapshots with optional native database dumps and retention pruning. A 60-second Docker sampler keeps a bounded 24-hour CPU and memory timeline with deploy, reload, rollback, OOM and exit markers."
             }
           },
           {
@@ -271,7 +279,7 @@
         <polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/>
       </svg>
       <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
-      <span class="text-xs text-zinc-500 ml-1">v0.2.1</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.2.2</span>
     </a>
 
     <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400">
@@ -305,7 +313,7 @@
       </h1>
 
       <p class="mt-6 text-base sm:text-lg text-zinc-400 leading-relaxed max-w-2xl">
-        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, automatic 30-second crash rollbacks, optional database add-ons and prebuilt image deploys, with no Postgres or Redis control plane to babysit.
+        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, automatic 30-second crash rollbacks, optional database add-ons, config-only reloads, scheduled backups and bounded 24-hour metrics timelines, with no Postgres or Redis control plane to babysit.
       </p>
     </section>
 
@@ -440,7 +448,7 @@
             <span class="text-xs text-zinc-500">Day-two controls</span>
           </div>
           <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
-            Resource caps, SQLite snapshots, host diagnostics, domain DNS/TLS checks, outbound deployment notifications, optional database add-ons, a stdio MCP server and Compose import all ship in the same static binary. No sidecar control plane is required.
+            Resource caps, config-only reloads, scheduled backups with retention pruning, bounded 24-hour metrics and crash timelines, host diagnostics, domain DNS/TLS checks, notifications, optional database add-ons, a stdio MCP server and Compose import all ship in the same static binary. No sidecar control plane or external cron is required.
           </p>
         </div>
       </div>
@@ -450,11 +458,11 @@
     <section id="verification" class="mt-16 border-t border-zinc-800/80 pt-12">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.2.1</p>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.2.2</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Race-tested, vetted and built from source.</h2>
         </div>
-        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.2.1" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
-          <span>Inspect v0.2.1 release assets</span>
+        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.2.2" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
+          <span>Inspect v0.2.2 release assets</span>
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right w-3.5 h-3.5" aria-hidden="true"><path d="M7 7h10v10" /><path d="M7 17 17 7" /></svg>
         </a>
       </div>
@@ -500,17 +508,17 @@
       <div class="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg p-5">
           <div class="flex items-center justify-between border-b border-zinc-800 pb-3 text-xs">
-            <span class="font-medium text-zinc-200">Covered in v0.2.1</span>
+            <span class="font-medium text-zinc-200">Covered in v0.2.2</span>
             <span class="text-emerald-400">Unit, integration and race coverage</span>
           </div>
           <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs text-zinc-400">
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Blue/green cutovers, readiness gates and rollback diagnostics</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>SQLite snapshots, TOML export and encrypted secret bundles</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Blue/green cutovers, config-only reloads and rollback diagnostics</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Scheduled SQLite backups, retention pruning and TOML export</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Optional Postgres, Redis and MongoDB add-ons</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Prebuilt image deploys and encrypted registry pulls</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Discord, Slack, Telegram and generic notifications</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>DNS, port, Caddy and TLS domain checks</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>MCP stdio tools with strict secret redaction</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>MCP stdio tools, bounded metrics and strict secret redaction</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Compose preview and explicit apply</span></div>
           </div>
         </div>
@@ -522,7 +530,9 @@
           </div>
           <div class="mt-3 space-y-2 font-mono text-xs text-zinc-300">
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock doctor --json</div>
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup --out backup.db</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock reload app</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup list</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup prune --keep 7</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy-image app --image ref</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock domain check app.example.com</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock import compose.yml --apply</div>
@@ -623,6 +633,52 @@
       </div>
     </section>
 
+    <!-- Day-Two Operations -->
+    <section id="operations" class="mt-24 border-t border-zinc-800/80 pt-16">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Day-Two Operations</p>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Reload, back up and observe without a sidecar.</h2>
+        </div>
+        <p class="text-xs text-zinc-500">Schema v7 &middot; automatic forward migration</p>
+      </div>
+
+      <div class="mt-8 grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">Config and secret reload</span>
+            <span class="text-emerald-400">Config-only</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">Zero-downtime reload</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            <code class="font-mono text-xs text-zinc-300">drydock reload app</code> reuses the active or checkpointed local image ID without Git fetch, rebuild or registry pull. It still runs the readiness gate, Caddy swap, checkpoint and 30-second stability watch.
+          </p>
+        </div>
+
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">Scheduled backups</span>
+            <span class="text-emerald-400">Retention pruning</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">Snapshots and native dumps</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            A built-in context-cancellable scheduler runs <code class="font-mono text-xs text-zinc-300">VACUUM INTO</code> with <code class="font-mono text-xs text-zinc-300">PRAGMA integrity_check</code>, optional Postgres, Redis and MongoDB dumps, and deterministic pruning to the newest backup sets. Last status appears in doctor and Settings.
+          </p>
+        </div>
+
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">Metrics and crash timeline</span>
+            <span class="text-amber-300">24h bounded</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">CPU, RSS and lifecycle markers</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            A 60-second Docker Engine sampler stores CPU and RSS samples in the bounded <code class="font-mono text-xs text-zinc-300">project_metrics</code> table, prunes rows older than 24 hours and records deploy, reload, rollback, OOM and exit markers for dashboard sparklines and MCP summaries.
+          </p>
+        </div>
+      </div>
+    </section>
+
     <!-- Portable State & CLI Section -->
     <section id="config" class="mt-24 grid grid-cols-1 lg:grid-cols-12 gap-10 items-start border-t border-zinc-800/80 pt-16">
       <div class="lg:col-span-5 space-y-4">
@@ -637,6 +693,8 @@
           <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock doctor --json</div>
           <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock export --out drydock.toml</div>
           <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock backup --out drydock-backup.db</div>
+          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock backup list</div>
+          <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock backup prune --keep 7</div>
           <div class="bg-[#131518] border border-zinc-800 rounded px-3.5 py-2.5">$ drydock restore --snapshot drydock-backup.db</div>
         </div>
         <p class="text-xs leading-5 text-zinc-500">
@@ -647,7 +705,7 @@
       <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg overflow-hidden">
         <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
           <code class="font-mono text-zinc-300">drydock.toml</code>
-          <span>Format version 1 &middot; schema v6</span>
+          <span>Format version 1 &middot; schema v7</span>
         </div>
         <pre class="p-5 font-mono text-xs leading-6 text-zinc-300 overflow-x-auto"><code><span class="text-zinc-500"># Generated by drydock export</span>
 format_version = <span class="text-emerald-400">1</span>
@@ -839,6 +897,30 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
               <td class="py-3.5 px-4 text-zinc-400">Manual</td>
             </tr>
             <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Config-Only Reload</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in local-image reload</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
+              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Scheduled Backups</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in + retention pruning</td>
+              <td class="py-3.5 px-4 text-zinc-400">External cron / S3</td>
+              <td class="py-3.5 px-4 text-zinc-400">External cron</td>
+              <td class="py-3.5 px-4 text-zinc-400">External cron</td>
+              <td class="py-3.5 px-4 text-zinc-400">External cron</td>
+            </tr>
+            <tr>
+              <td class="py-3.5 px-4 text-zinc-300 font-medium">Resource Metrics Timeline</td>
+              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Bounded 24h CPU/RSS + crash markers</td>
+              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
+              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
+              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
+              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
+            </tr>
+            <tr>
               <td class="py-3.5 px-4 text-zinc-300 font-medium">Portable Server Snapshot</td>
               <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5"><code class="font-mono text-xs">drydock.toml</code> + SQLite snapshot</td>
               <td class="py-3.5 px-4 text-zinc-400">Postgres dump + S3</td>
@@ -893,7 +975,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
             <span class="text-xs font-medium text-amber-300">04 &middot; GitHub-first pipeline</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-2">GitHub Apps &amp; GHCR native</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.2.1.
+              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.2.2.
             </p>
           </div>
         </div>
@@ -940,6 +1022,13 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           <h3 class="text-sm font-medium text-zinc-100">How do database add-ons and Compose import work?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
             Database services are opt-in Postgres, Redis or MongoDB containers on the internal bridge with named volumes and encrypted credentials. <code class="font-mono text-zinc-300">drydock import compose.yml</code> previews a Compose migration and classifies database images as add-ons. Nothing is created until <code class="font-mono text-zinc-300">--apply</code> is supplied.
+          </p>
+        </article>
+
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">How do config reloads, scheduled backups and metrics work?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            <code class="font-mono text-zinc-300">drydock reload</code> reuses the active or checkpointed local image for a zero-downtime config and secret refresh without rebuilding or pulling. A built-in scheduler writes <code class="font-mono text-zinc-300">VACUUM INTO</code> SQLite snapshots with optional native database dumps and retention pruning. A 60-second Docker sampler keeps a bounded 24-hour CPU and memory timeline with deploy, reload, rollback, OOM and exit markers.
           </p>
         </article>
 
@@ -1001,7 +1090,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           Ready to reclaim your VPS memory?
         </h2>
         <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
-          Install Drydock v0.2.1 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
+          Install Drydock v0.2.2 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3 shrink-0">

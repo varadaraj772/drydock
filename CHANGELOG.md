@@ -3,6 +3,47 @@
 All notable changes to Drydock are documented here. The project follows
 semantic versioning for release tags.
 
+## v0.2.2
+
+Schema v7 adds `backup_config`, `backup_runs` and `project_metrics`. Opening an
+older database applies the forward-only migration automatically.
+
+### Added
+
+- Zero-downtime config and secret reload through `drydock reload <project>`,
+  `POST /api/projects/{id}/reload`, MCP `reload_project` and the dashboard
+  `Reload Config` button. The fast blue/green path reuses the active or
+  checkpointed local Docker image ID without Git fetch, rebuild or registry
+  pull, then runs the normal readiness gate, Caddy upstream swap, checkpoint,
+  stability monitor, rollback and notifications. Projects without a local image
+  return an actionable `no_local_image` error.
+- Built-in scheduled backups with deterministic retention pruning. The daemon
+  scheduler is context-cancellable and configurable through `backup_enabled`,
+  `backup_interval` (`@hourly`, `@daily`, `@weekly` or a duration),
+  `backup_dir`, `backup_retention_count` (default `7`) and
+  `backup_include_services`. Each set uses a SQLite `VACUUM INTO` snapshot with
+  `PRAGMA integrity_check`, optional native PostgreSQL, Redis and MongoDB dumps,
+  and keeps the newest configured number of timestamped sets.
+- Backup management endpoints and CLI commands:
+  `GET /api/backups`, `GET /api/backups/config`, `PUT /api/backups/config`,
+  `POST /api/backups/run`, `drydock backup list`,
+  `drydock backup prune --keep <n>` and existing `drydock backup --out`.
+  Last backup time, status and error are persisted in SQLite, reported by
+  `drydock doctor` and shown in Settings alongside recent snapshots.
+- Bounded container metrics and lifecycle timelines. A context-cancellable
+  60-second Docker Engine API sampler records active container CPU and memory
+  RSS samples, keeps a 24-hour window with automatic pruning, and stores
+  lifecycle markers for `deploy`, `reload`, `rollback`, `oom_kill` and `exit`.
+  Exposed through `GET /api/projects/{id}/metrics?window=1h|6h|24h`, MCP
+  `get_project_metrics`, and dashboard CPU/RSS sparklines with crash and
+  lifecycle markers.
+
+### Changed
+
+- SQLite schema is now version 7. Migrations remain forward-only and automatic.
+- The daemon runs lightweight backup and metrics schedulers inside its existing
+  lifecycle instead of requiring external cron or monitoring services.
+
 ## v0.2.1
 
 No database migration is required; the schema remains v6.

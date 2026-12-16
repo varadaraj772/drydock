@@ -135,6 +135,9 @@ unless `--delete-volume` or `--force` is supplied.
   rollback to the previous upstream.
 - Rollback records `failure_reason`, `failure_exit_code` and
   `failure_oom_killed` for diagnostics.
+- Config-only reloads reuse the active or checkpointed local image ID and run
+  through the same readiness, proxy swap, checkpoint, stability and rollback
+  path.
 - The last three deployment images are retained for rollback.
 
 ## Webhooks and CI
@@ -174,6 +177,15 @@ unless `--delete-volume` or `--force` is supplied.
 - `drydock backup` creates an online SQLite snapshot with `VACUUM INTO` and
   mode `0600`. Snapshot restore validates with `PRAGMA integrity_check` before
   replacing the database.
+- Scheduled backups use the same snapshot routine with optional native database
+  add-on dumps in the configured `backup_dir`. The directory is created with
+  mode `0700`, snapshot files with mode `0600`, and retention only prunes
+  timestamped Drydock backup files.
+- Backup metadata, retention settings and last run status live in SQLite tables
+  `backup_config` and `backup_runs` (schema v7).
+- Container metrics and lifecycle markers live in the bounded `project_metrics`
+  table. The 60-second sampler only reads Docker stats from the local Engine API
+  and removes rows older than 24 hours.
 - Restoring a database or secret bundle on another server requires the original
   master key. Lose the master key and the encrypted secrets cannot be
   recovered.
@@ -193,6 +205,10 @@ unless `--delete-volume` or `--force` is supplied.
   managed database services.
 - Notification webhooks send deployment metadata to third-party endpoints
   selected by an administrator.
+- SQLite snapshots and native database add-on dumps contain application and
+  database data. Protect and encrypt the backup directory at the host level.
+- Metrics timelines record per-project CPU, memory and lifecycle metadata for
+  the last 24 hours in the local SQLite database.
 
 ## Reporting a vulnerability
 

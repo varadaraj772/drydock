@@ -40,8 +40,9 @@ are also supported.
   separate, and streaming log redaction before persistence or SSE.
 - **Recoverable:** readiness-gated swaps, automatic rollback on early crashes,
   retained rollback images, SQLite snapshots and deterministic topology export.
-- **Operable:** per-app resource caps, host diagnostics, log rotation, domain
-  pre-flight checks and a stdio MCP server.
+- **Operable:** per-app resource caps, config-only reloads, scheduled backups,
+  bounded metrics timelines, host diagnostics, log rotation, domain pre-flight
+  checks and a stdio MCP server.
 - **Flexible:** Git builds, remote CI, prebuilt registry images and Compose
   import, with optional Postgres, Redis and MongoDB add-ons.
 
@@ -65,7 +66,7 @@ are also supported.
    Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.2.1 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.2.2 sudo -E sh scripts/install.sh
    ```
 
 2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
@@ -110,7 +111,7 @@ Caddy :80/:443  <--- TLS, host routes, automatic certificates
    |  Unix admin socket /run/caddy/admin.sock, mode 0660
    v
 drydockd
-   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v6
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v7
    |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
    |-- Docker Engine SDK over /var/run/docker.sock
    |     |-- per-project bridge network drydock_net_<project_id>
@@ -121,11 +122,18 @@ drydockd
    |     |-- Dockerfile through BuildKit
    |     |-- Railpack prepare/build for framework detection
    |     |-- generated GitHub Actions workflow and GHCR image deploy
+   |-- config-only reload from the active or checkpointed local image
+   |-- scheduled backup scheduler and 60-second metrics sampler
    |-- registry credentials for authenticated image pulls
    |-- outbound notification targets
    |-- embedded React dashboard and SSE log stream
    |-- stdio MCP server and Compose importer
 ```
+
+Schema v7 adds the `backup_config`, `backup_runs` and `project_metrics`
+tables. Opening an older database applies the forward-only migration
+automatically. Existing projects, routes, deployments and secrets are
+preserved.
 
 Release flow:
 
@@ -172,6 +180,31 @@ drydock rollback my-app
 Docker application containers use `json-file` logging with `max-size=10m` and
 `max-file=3` so a noisy app cannot fill the disk.
 
+## Config and secret reload
+
+`drydock reload` performs a fast config-only blue/green release. It reuses the
+project's active or checkpointed local Docker image ID without cloning Git,
+rebuilding or pulling from a registry. The new candidate still receives the
+latest encrypted environment variables, linked database add-on credentials,
+ports and resource limits, then runs the normal readiness gate, Caddy upstream
+swap, rollback checkpoint and stability monitor.
+
+```sh
+drydock reload my-app
+```
+
+Projects without an active or checkpointed local image fail before creating a
+candidate with a clear `no_local_image` error.
+
+API and MCP equivalents:
+
+```http
+POST /api/projects/{id}/reload
+```
+
+- MCP tool: `reload_project`
+- Dashboard: `Reload Config` button on the project page
+
 ## Backups and restore
 
 Drydock supports two backup paths.
@@ -205,6 +238,69 @@ The bundle is encrypted with the instance master key. Copy
 `/etc/drydock/master.key` together with the bundle when restoring on a new
 server. Both files are written with mode `0600`. Encrypted secrets cannot be
 recovered without the original master key.
+
+## Scheduled backups and retention
+
+Drydock includes a lightweight, context-cancellable backup scheduler inside the
+daemon. It writes timestamped backup sets into `backup_dir` using SQLite
+`VACUUM INTO` plus `PRAGMA integrity_check`. When `backup_include_services` is
+enabled, running PostgreSQL, Redis and MongoDB add-ons receive native dumps in
+the same timestamped set. Retention pruning keeps the newest configured number
+of sets and removes older Drydock backup files safely inside `backup_dir`.
+
+Settings are stored in the `backup_config` table and can be seeded from the
+daemon environment:
+
+| Setting | Default | Environment variable |
+| --- | --- | --- |
+| `backup_enabled` | `false` | `DRYDOCK_BACKUP_ENABLED` |
+| `backup_interval` | `24h` | `DRYDOCK_BACKUP_INTERVAL` |
+| `backup_dir` | `<data>/backups` | `DRYDOCK_BACKUP_DIR` |
+| `backup_retention_count` | `7` | `DRYDOCK_BACKUP_RETENTION` |
+| `backup_include_services` | `true` | `DRYDOCK_BACKUP_INCLUDE_SERVICES` |
+
+`backup_interval` accepts `@hourly`, `@daily`, `@weekly` or a Go duration such
+as `6h` or `24h`. Runs are recorded in `backup_runs`; the last run time, status
+and error are persisted and reported by `drydock doctor` and the Settings UI.
+
+```sh
+drydock backup list
+drydock backup prune --keep 7
+```
+
+API endpoints:
+
+```http
+GET /api/backups
+GET /api/backups/config
+PUT /api/backups/config
+POST /api/backups/run
+```
+
+`POST /api/backups/run` runs a full scheduled-format backup and retention prune
+immediately.
+
+## Metrics and crash timeline
+
+A bounded 60-second sampler uses the pooled Docker Engine client to record
+active container CPU percent and memory RSS into the `project_metrics` table.
+Rows older than 24 hours are pruned automatically, keeping SQLite and WAL usage
+bounded. Deployments and stability rollbacks append lifecycle markers for
+`deploy`, `reload`, `rollback`, `oom_kill` and `exit` to the same timeline.
+
+```http
+GET /api/projects/{id}/metrics?window=1h
+GET /api/projects/{id}/metrics?window=6h
+GET /api/projects/{id}/metrics?window=24h
+```
+
+The response includes summary statistics, sample points, recent crash and
+rollback events and a truncation flag. The dashboard renders CPU and memory RSS
+sparklines with lifecycle markers on the project overview. MCP exposes the same
+summary through `get_project_metrics`.
+
+The sampler interval can be overridden with `DRYDOCK_METRICS_INTERVAL`
+(default `60s`).
 
 ## Optional database services
 
@@ -318,6 +414,8 @@ Tools:
 - `trigger_deploy`
 - `deploy_image`
 - `rollback_project`
+- `reload_project`
+- `get_project_metrics`
 - `service_lifecycle`
 
 Every response passes through the secret redactor. The server never returns
@@ -353,7 +451,10 @@ drydock serve [daemon flags]       Run the daemon
 drydock doctor [--json]            Check host, Docker, Caddy, key and SQLite
 drydock export [flags]             Write drydock.toml and optional secret bundle
 drydock restore [flags]            Reconcile TOML or restore a SQLite snapshot
-drydock backup [flags]             Write an online SQLite snapshot
+drydock backup --out PATH          Write an online SQLite snapshot
+drydock backup list                List scheduled backup files
+drydock backup prune --keep N      Keep the newest N timestamped backup sets
+drydock reload PROJECT             Reload config and secrets on the active local image
 drydock rollback PROJECT           Redeploy the last healthy image
 drydock deploy-image PROJECT       Deploy a prebuilt OCI image
 drydock domain check DOMAIN        Check DNS, ports, Caddy and TLS
@@ -372,15 +473,18 @@ drydock serve --listen 127.0.0.1:8080 --db /var/lib/drydock/drydock.db
 drydock serve --health-timeout 90s --health-interval 2s --stability-window 45s
 drydock doctor
 drydock doctor --json
+drydock reload my-app
 drydock rollback my-app
 drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
 drydock domain check app.example.com --json
 drydock import compose.yml --apply
 drydock backup --out /var/lib/drydock/drydock-backup.db
+drydock backup list
+drydock backup prune --keep 7
 drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.2.1
+drydock upgrade --version v0.2.2
 drydock upgrade --no-restart
 ```
 
@@ -399,6 +503,8 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 | `GET` | `/api/projects` | list projects |
 | `POST` | `/api/projects/{id}/deployments` | queue a build or image deploy |
 | `POST` | `/api/projects/{id}/deploy-image` | deploy a prebuilt image |
+| `POST` | `/api/projects/{id}/reload` | reload config on the local image |
+| `GET` | `/api/projects/{id}/metrics` | bounded metrics and timeline |
 | `POST` | `/api/projects/{id}/rollback` | redeploy the previous healthy image |
 | `GET` | `/api/deployments/{id}/logs` | persisted redacted logs |
 | `GET` | `/api/deployments/{id}/logs/stream` | live SSE logs |
@@ -406,6 +512,10 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 | `GET` | `/api/registries` | encrypted registry credentials |
 | `GET` | `/api/notifications` | outbound webhook targets |
 | `POST` | `/api/notifications/{id}/test` | send a test notification |
+| `GET` | `/api/backups` | backup config, runs and snapshots |
+| `GET` | `/api/backups/config` | scheduled backup settings |
+| `PUT` | `/api/backups/config` | update scheduled backup settings |
+| `POST` | `/api/backups/run` | run backup and retention pruning |
 | `GET` | `/api/domains/check` | DNS, port, Caddy and TLS pre-flight |
 | `POST` | `/api/compose/preview` | parse a Compose file |
 | `POST` | `/api/compose/apply` | import a Compose file |
@@ -414,7 +524,7 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 
 Project routes and log streams enforce administrator role or explicit project
 membership. Administrative routes cover GitHub, registries, notifications,
-domain checks, garbage collection, Compose import and state restore.
+backups, domain checks, garbage collection, Compose import and state restore.
 
 ## Configuration
 
@@ -436,6 +546,12 @@ The daemon reads environment variables. CLI flags override them.
 | `DRYDOCK_GITHUB_WEB` | `https://github.com` | GitHub web base |
 | `DRYDOCK_RAILPACK` | `railpack` | Railpack binary |
 | `DRYDOCK_BUILD_MEMORY_MB` | `768` | default build container memory cap |
+| `DRYDOCK_BACKUP_ENABLED` | `false` | enable scheduled backups |
+| `DRYDOCK_BACKUP_INTERVAL` | `24h` | `@hourly`, `@daily`, `@weekly` or duration |
+| `DRYDOCK_BACKUP_DIR` | `<data>/backups` | timestamped backup set directory |
+| `DRYDOCK_BACKUP_RETENTION` | `7` | newest backup sets to keep |
+| `DRYDOCK_BACKUP_INCLUDE_SERVICES` | `true` | include native database dumps |
+| `DRYDOCK_METRICS_INTERVAL` | `60s` | container metrics sampler interval |
 | `BUILDKIT_HOST` | managed local builder | external BuildKit endpoint |
 
 Installer-only variables:
