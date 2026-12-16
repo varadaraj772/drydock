@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Bell, KeyRound, LogOut, Plus, Send, Trash2 } from "lucide-react";
+import { Archive, Bell, KeyRound, LogOut, Play, Plus, Send, Trash2 } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
-import type { NotificationTarget, Registry, SystemInfo, User } from "../types";
+import { formatBytes, formatDate } from "../lib/format";
+import type { BackupsResponse, NotificationTarget, Registry, SystemInfo, User } from "../types";
 import {
   Button,
   ErrorNote,
@@ -21,15 +22,32 @@ function accountInitials(user: User) {
   return parts.slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join("") || "?";
 }
 
+type BackupForm = {
+  enabled: boolean;
+  interval: string;
+  dir: string;
+  retention: number;
+  includeServices: boolean;
+};
+
 const emptyRegistry = { name: "", host: "", username: "", password: "" };
 const emptyNotification = { name: "", kind: "generic", url: "", chat_id: "", enabled: true };
+const emptyBackupForm: BackupForm = {
+  enabled: false,
+  interval: "24h",
+  dir: "",
+  retention: 7,
+  includeServices: true,
+};
 
 export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [info, setInfo] = useState<SystemInfo | null>(null);
   const [registries, setRegistries] = useState<Registry[]>([]);
   const [notifications, setNotifications] = useState<NotificationTarget[]>([]);
+  const [backups, setBackups] = useState<BackupsResponse | null>(null);
   const [registryForm, setRegistryForm] = useState(emptyRegistry);
   const [notificationForm, setNotificationForm] = useState(emptyNotification);
+  const [backupForm, setBackupForm] = useState<BackupForm>(emptyBackupForm);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -37,12 +55,22 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
 
   const loadExtras = useCallback(async () => {
     if (user.role !== "admin") return;
-    const [registryData, notificationData] = await Promise.all([
+    const [registryData, notificationData, backupData] = await Promise.all([
       api<{ registries: Registry[] | null }>("/api/registries"),
       api<{ notifications: NotificationTarget[] | null }>("/api/notifications"),
+      api<BackupsResponse>("/api/backups"),
     ]);
     setRegistries(registryData.registries || []);
     setNotifications(notificationData.notifications || []);
+    setBackups(backupData);
+    const config = backupData.config;
+    setBackupForm({
+      enabled: Boolean(config.backup_enabled),
+      interval: config.backup_interval || "24h",
+      dir: config.backup_dir || "",
+      retention: config.backup_retention_count || 7,
+      includeServices: Boolean(config.backup_include_services),
+    });
   }, [user.role]);
 
   useEffect(() => {
@@ -160,6 +188,45 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
     try {
       await api(`/api/notifications/${target.id}`, { method: "DELETE" });
       setNotice(`${target.name} deleted.`);
+      await loadExtras();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function saveBackupSchedule() {
+    setBusy("backup-save");
+    setError("");
+    setNotice("");
+    try {
+      await api("/api/backups/config", {
+        method: "PUT",
+        body: JSON.stringify({
+          backup_enabled: backupForm.enabled,
+          backup_interval: backupForm.interval,
+          backup_dir: backupForm.dir,
+          backup_retention_count: Math.round(Number(backupForm.retention)),
+          backup_include_services: backupForm.includeServices,
+        }),
+      });
+      setNotice("Backup schedule saved.");
+      await loadExtras();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function runBackupNow() {
+    setBusy("backup-run");
+    setError("");
+    setNotice("");
+    try {
+      await api("/api/backups/run", { method: "POST" });
+      setNotice("Backup completed and retention pruning ran.");
       await loadExtras();
     } catch (err) {
       setError(errorMessage(err));
@@ -421,6 +488,123 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
                       </div>
                     </div>
                   ))
+                )}
+              </div>
+            </Panel>
+
+            <Panel
+              title="Backup schedule and retention"
+              description="Scheduled SQLite snapshots use VACUUM INTO plus PRAGMA integrity_check. Native database dumps are kept in the same timestamped set when enabled."
+            >
+              <div className="grid gap-4 md:grid-cols-4">
+                <Field label="Interval" hint="@hourly, @daily, @weekly or a duration such as 6h or 24h.">
+                  <TextInput
+                    value={backupForm.interval}
+                    onChange={(event) => setBackupForm({ ...backupForm, interval: event.target.value })}
+                    placeholder="24h"
+                    className="font-mono"
+                  />
+                </Field>
+                <div className="md:col-span-2">
+                  <Field label="Backup directory" hint="Timestamped snapshot sets are written here.">
+                    <TextInput
+                      value={backupForm.dir}
+                      onChange={(event) => setBackupForm({ ...backupForm, dir: event.target.value })}
+                      placeholder="/var/lib/drydock/backups"
+                      className="font-mono"
+                    />
+                  </Field>
+                </div>
+                <Field label="Retention count" hint="Keep the newest N backup sets.">
+                  <TextInput
+                    type="number"
+                    min={1}
+                    max={365}
+                    value={backupForm.retention}
+                    onChange={(event) => setBackupForm({ ...backupForm, retention: Number(event.target.value) })}
+                    className="tabular-nums"
+                  />
+                </Field>
+              </div>
+              <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+                  <input
+                    type="checkbox"
+                    checked={backupForm.enabled}
+                    onChange={(event) => setBackupForm({ ...backupForm, enabled: event.target.checked })}
+                    className="size-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                  />
+                  Run scheduled backups
+                </label>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+                  <input
+                    type="checkbox"
+                    checked={backupForm.includeServices}
+                    onChange={(event) => setBackupForm({ ...backupForm, includeServices: event.target.checked })}
+                    className="size-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                  />
+                  Include native database add-on dumps
+                </label>
+              </div>
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <Button
+                  variant="create"
+                  icon={<Play className="size-4" aria-hidden="true" />}
+                  onClick={runBackupNow}
+                  disabled={busy === "backup-run"}
+                >
+                  {busy === "backup-run" ? "Running" : "Run backup now"}
+                </Button>
+                <Button variant="update" onClick={saveBackupSchedule} disabled={busy === "backup-save"}>
+                  {busy === "backup-save" ? "Saving" : "Save schedule"}
+                </Button>
+              </div>
+              <div className="mt-5 rounded-md border border-zinc-800 bg-zinc-900/30 px-3 py-2.5 text-xs">
+                {backups?.config.last_status ? (
+                  <div
+                    className={
+                      backups.config.last_status === "success"
+                        ? "text-emerald-300"
+                        : backups.config.last_status === "failed"
+                          ? "text-red-300"
+                          : "text-zinc-400"
+                    }
+                  >
+                    Last backup: {backups.config.last_status}
+                    {backups.config.last_run_at ? ` at ${formatDate(backups.config.last_run_at)}` : ""}
+                    {backups.config.last_error ? ` (${backups.config.last_error})` : ""}
+                  </div>
+                ) : (
+                  <div className="text-zinc-500">No backup run recorded yet.</div>
+                )}
+              </div>
+              <div className="mt-4">
+                <div className="mb-2 flex items-center gap-2 text-xs font-medium text-zinc-300">
+                  <Archive className="size-3.5 text-zinc-500" aria-hidden="true" />
+                  Recent snapshots
+                </div>
+                {(backups?.snapshots || []).length === 0 ? (
+                  <div className="rounded-md border border-dashed border-zinc-800 px-3 py-5 text-center text-xs text-zinc-500">
+                    No scheduled backup files in the backup directory.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {(backups?.snapshots || []).slice(0, 12).map((snapshot) => (
+                      <div
+                        key={snapshot.name}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/30 px-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate font-mono text-zinc-300">{snapshot.name}</span>
+                          <span className="text-zinc-500">{snapshot.service || "SQLite"}</span>
+                        </div>
+                        <div className="flex items-center gap-3 tabular-nums text-zinc-500">
+                          <span>{formatBytes(snapshot.size)}</span>
+                          <span>{formatDate(snapshot.timestamp)}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
             </Panel>

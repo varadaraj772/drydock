@@ -193,6 +193,75 @@ export interface DomainCheckReport {
   };
 }
 
+export interface BackupConfig {
+  backup_enabled: boolean;
+  backup_interval: string;
+  backup_dir: string;
+  backup_retention_count: number;
+  backup_include_services: boolean;
+  last_run_at?: string;
+  last_status?: string;
+  last_error?: string;
+  updated_at: string;
+}
+
+export interface BackupRun {
+  id: string;
+  started_at: string;
+  finished_at: string;
+  status: string;
+  snapshot_path?: string;
+  snapshot_size: number;
+  service_files: number;
+  pruned: number;
+  error?: string;
+}
+
+export interface BackupSnapshot {
+  name: string;
+  path: string;
+  size: number;
+  kind: string;
+  service?: string;
+  timestamp: string;
+}
+
+export interface BackupsResponse {
+  config: BackupConfig;
+  runs: BackupRun[] | null;
+  snapshots: BackupSnapshot[] | null;
+}
+
+export interface MetricPoint {
+  timestamp: string;
+  cpu_percent: number;
+  memory_rss_mb: number;
+  memory_limit_mb: number;
+  event_type: string;
+  detail?: string;
+}
+
+export interface ProjectMetricsReport {
+  project_id: string;
+  window: string;
+  from: string;
+  to: string;
+  summary: {
+    cpu_avg: number;
+    cpu_max: number;
+    memory_avg_mb: number;
+    memory_max_mb: number;
+    memory_limit_mb: number;
+    sample_count: number;
+    event_count: number;
+    crash_count: number;
+    rollback_count: number;
+  };
+  samples: MetricPoint[] | null;
+  events: MetricPoint[] | null;
+  truncated: boolean;
+}
+
 export interface ComposePreview {
   services: {
     name: string;

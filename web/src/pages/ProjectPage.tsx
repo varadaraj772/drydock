@@ -44,6 +44,7 @@ import {
   TextInput,
 } from "../components/ui";
 import { LogPanel } from "../components/LogPanel";
+import { ProjectMetrics } from "../components/ProjectMetrics";
 
 type ConfigForm = {
   host: string;
@@ -266,6 +267,27 @@ export function ProjectPage() {
       await reload();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function reloadConfig() {
+    setBusy("reload-config");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<{ deployment: Deployment }>(`/api/projects/${id}/reload`, { method: "POST" });
+      setNotice("Config reload queued on the active local image.");
+      if (result.deployment?.id) setSelectedDeploymentId(result.deployment.id);
+      setTab("logs");
+      await reload();
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "no_local_image") {
+        setError("This project has no active or checkpointed local image yet. Deploy it once before reloading config.");
+      } else {
+        setError(errorMessage(err));
+      }
     } finally {
       setBusy("");
     }
@@ -499,7 +521,16 @@ export function ProjectPage() {
               <span>{project.build.mode === "remote" ? "Remote CI build" : "Local build"}</span>
             </div>
           </div>
-          <div className="flex shrink-0 items-center justify-end gap-2">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="update"
+              icon={<RefreshCw className="size-4" aria-hidden="true" />}
+              onClick={reloadConfig}
+              disabled={busy === "reload-config"}
+              title="Reload environment variables and secrets on the active local image"
+            >
+              {busy === "reload-config" ? "Reloading" : "Reload Config"}
+            </Button>
             <Button
               variant="danger"
               icon={<RotateCcw className="size-4" aria-hidden="true" />}
@@ -547,6 +578,8 @@ export function ProjectPage() {
         </div>
 
         {tab === "deployments" ? (
+          <div className="space-y-4">
+          <ProjectMetrics projectId={project.id} refreshKey={deployments.length} />
           <section className="overflow-hidden rounded-lg border border-zinc-800 bg-[#111113]">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 px-4 py-3">
               <div>
@@ -632,6 +665,7 @@ export function ProjectPage() {
               </div>
             )}
           </section>
+          </div>
         ) : null}
 
         {tab === "logs" ? (
