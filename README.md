@@ -61,7 +61,7 @@ are also supported.
    Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.2.0 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.2.1 sudo -E sh scripts/install.sh
    ```
 
 2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
@@ -376,7 +376,7 @@ drydock backup --out /var/lib/drydock/drydock-backup.db
 drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.2.0
+drydock upgrade --version v0.2.1
 drydock upgrade --no-restart
 ```
 

@@ -13,7 +13,7 @@ Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for
 - Optional PostgreSQL, Redis and MongoDB add-ons with encrypted credentials and named volumes.
 - Secrets encrypted at rest with AES-256-GCM; log redaction before storage; per-project webhook secrets.
 - Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments.
-- License: MIT. Current release: v0.2.0.
+- License: MIT. Current release: v0.2.1.
 
 ## Install
 

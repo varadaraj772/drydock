@@ -3,6 +3,41 @@
 All notable changes to Drydock are documented here. The project follows
 semantic versioning for release tags.
 
+## v0.2.1
+
+No database migration is required; the schema remains v6.
+
+### Changed
+
+- SQLite writer and reader connections now set `temp_store=MEMORY`, and the
+  per-connection page cache is reduced from 32 MB to 8 MB. Startup verifies
+  `journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout=5000`, foreign keys,
+  `temp_store=MEMORY` and the bounded cache size. The single writer pool and
+  read-only reader pool keep concurrent reads and writes free of `SQLITE_BUSY`.
+- Caddy Admin API traffic reuses one pooled Unix-socket `http.Client`. Idle
+  connections are closed during daemon and CLI shutdown, and connection reuse
+  is covered by a test.
+- Deployment and pipeline per-project gates now wait with context awareness,
+  so queued work cancels during shutdown or context cancellation. Background
+  pruning, failure and log persistence, deployment event emission and
+  notification delivery use the root context instead of `context.Background`.
+- Outbound notification delivery tracks in-flight goroutines, cancels active
+  HTTP requests on `Close`, drains during clean shutdown and closes idle HTTP
+  connections.
+- Persisted log lines are capped at 16 KiB. The dashboard tracks sequence
+  progress with a single `lastSeq` value instead of an unbounded sequence set.
+  MCP `get_deployment_logs` defaults to 200 lines, caps at 500 lines and 4 KiB
+  per line, reports `returned` and `truncated`, and uses compact JSON.
+- Vite production builds disable source maps and use explicit esbuild
+  minification. `make build` and `make web` reject any `*.map` file in
+  `web/dist`. Release builds retain `-trimpath` and `-ldflags="-s -w"`.
+
+### Added
+
+- Concurrent SQLite read/write stress coverage, bounded `logstream` tests,
+  Caddy Unix connection reuse tests, notification cancellation and close tests,
+  and MCP log cap tests.
+
 ## v0.2.0
 
 ### Added
