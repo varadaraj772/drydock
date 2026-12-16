@@ -9,10 +9,11 @@
 
 ## Sponsors
 
-<a href="https://thelemail.com/" target="_blank" rel="noopener">
-  <img src="https://thelemail.com/favicon-dark.svg" width="18" height="18" alt="" loading="lazy" />
-  <strong>Thelemail</strong> sponsors email hosting for Drydock.
-</a>
+<p><a href="https://thelemail.com/" target="_blank" rel="noopener"><img src="https://thelemail.com/apple-touch-icon.png" width="18" height="18" alt="Thelemail" /> <strong>Thelemail</strong></a> sponsors email hosting for Drydock.</p>
+
+---
+
+## About Drydock
 
 Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
 builds applications from a Git repository or deploys a prebuilt OCI image, runs
