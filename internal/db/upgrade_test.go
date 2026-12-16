@@ -46,8 +46,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 6 {
-		t.Fatalf("schema version = %d, want 6", version)
+	if version != 7 {
+		t.Fatalf("schema version = %d, want 7", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -59,7 +59,7 @@ func TestMigrationsFromV1(t *testing.T) {
 	if _, err := database.GetUserByEmail(context.Background(), "missing@example.com"); err == nil {
 		t.Fatal("user lookup should fail on empty database")
 	}
-	for _, table := range []string{"services", "app_service_links"} {
+	for _, table := range []string{"services", "app_service_links", "backup_config", "backup_runs", "project_metrics"} {
 		var name string
 		if err := database.Writer().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Fatalf("missing migration table %s: %v", table, err)
@@ -76,6 +76,9 @@ func TestMigrationsFromV1(t *testing.T) {
 		`SELECT webhook_branch, webhook_secret_enc FROM projects LIMIT 1`,
 		`SELECT failure_reason, failure_exit_code, failure_oom_killed FROM deployments LIMIT 1`,
 		`SELECT source_type, image_ref, registry_id FROM projects LIMIT 1`,
+		`SELECT enabled, interval, backup_dir, retention_count, include_services,
+			last_run_at, last_status, last_error FROM backup_config LIMIT 1`,
+		`SELECT timestamp, cpu_percent, memory_rss_mb, memory_limit_mb, event_type FROM project_metrics LIMIT 1`,
 	} {
 		if _, err := database.Writer().Exec(query); err != nil {
 			t.Fatalf("missing migration column for %q: %v", query, err)

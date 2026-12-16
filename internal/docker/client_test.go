@@ -147,6 +147,32 @@ func TestContainerName(t *testing.T) {
 	}
 }
 
+func TestComputeStats(t *testing.T) {
+	raw := container.StatsResponse{
+		CPUStats: container.CPUStats{
+			CPUUsage:    container.CPUUsage{TotalUsage: 300},
+			SystemUsage: 2000,
+			OnlineCPUs:  2,
+		},
+		PreCPUStats: container.CPUStats{
+			CPUUsage:    container.CPUUsage{TotalUsage: 100},
+			SystemUsage: 1000,
+		},
+		MemoryStats: container.MemoryStats{
+			Usage: 80 << 20,
+			Limit: 256 << 20,
+			Stats: map[string]uint64{"rss": 64 << 20},
+		},
+	}
+	stats := computeStats(raw)
+	if stats.CPUPercent != 40 {
+		t.Fatalf("cpu percent = %v, want 40", stats.CPUPercent)
+	}
+	if stats.MemoryRSSBytes != 64<<20 || stats.MemoryLimitBytes != 256<<20 {
+		t.Fatalf("memory stats = %+v", stats)
+	}
+}
+
 func TestDialAddress(t *testing.T) {
 	if got := DialAddress(41000); got != "127.0.0.1:41000" {
 		t.Fatalf("dial = %q", got)

@@ -254,6 +254,45 @@ var migrations = [][]string{
 		`ALTER TABLE deployments ADD COLUMN failure_exit_code INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE deployments ADD COLUMN failure_oom_killed INTEGER NOT NULL DEFAULT 0`,
 	},
+	// 7: scheduled backup configuration/history and bounded project metrics
+	{
+		`CREATE TABLE backup_config (
+			id                  INTEGER PRIMARY KEY CHECK (id = 1),
+			enabled             INTEGER NOT NULL DEFAULT 0,
+			interval            TEXT NOT NULL DEFAULT '24h',
+			backup_dir          TEXT NOT NULL DEFAULT '',
+			retention_count     INTEGER NOT NULL DEFAULT 7,
+			include_services    INTEGER NOT NULL DEFAULT 1,
+			last_run_at         TEXT NOT NULL DEFAULT '',
+			last_status         TEXT NOT NULL DEFAULT '',
+			last_error          TEXT NOT NULL DEFAULT '',
+			updated_at          TEXT NOT NULL
+		)`,
+		`CREATE TABLE backup_runs (
+			id              TEXT PRIMARY KEY,
+			started_at      TEXT NOT NULL,
+			finished_at     TEXT NOT NULL,
+			status          TEXT NOT NULL,
+			snapshot_path   TEXT NOT NULL DEFAULT '',
+			snapshot_size   INTEGER NOT NULL DEFAULT 0,
+			service_files   INTEGER NOT NULL DEFAULT 0,
+			pruned          INTEGER NOT NULL DEFAULT 0,
+			error           TEXT NOT NULL DEFAULT '',
+			created_at      TEXT NOT NULL
+		)`,
+		`CREATE INDEX backup_runs_started_idx ON backup_runs(started_at DESC)`,
+		`CREATE TABLE project_metrics (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+			timestamp       TEXT NOT NULL,
+			cpu_percent     REAL NOT NULL DEFAULT 0,
+			memory_rss_mb   REAL NOT NULL DEFAULT 0,
+			memory_limit_mb REAL NOT NULL DEFAULT 0,
+			event_type      TEXT NOT NULL DEFAULT 'sample',
+			detail          TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX project_metrics_project_time_idx ON project_metrics(project_id, timestamp DESC)`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

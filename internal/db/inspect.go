@@ -14,6 +14,12 @@ type Health struct {
 	JournalMode   string
 	SchemaVersion int
 	Integrity     string
+
+	BackupConfigured bool
+	BackupEnabled    bool
+	BackupLastRunAt  string
+	BackupLastStatus string
+	BackupLastError  string
 }
 
 // Inspect opens a database read-only and reports WAL mode, schema version and
@@ -61,5 +67,16 @@ func Inspect(ctx context.Context, path string) (Health, error) {
 		return health, errors.New("db: integrity check returned no result")
 	}
 	health.Integrity = strings.Join(results, "; ")
+	var enabled int
+	err = conn.QueryRowContext(ctx, `SELECT enabled, last_run_at, last_status, last_error
+		FROM backup_config WHERE id = 1`).
+		Scan(&enabled, &health.BackupLastRunAt, &health.BackupLastStatus, &health.BackupLastError)
+	if err == nil {
+		health.BackupConfigured = true
+		health.BackupEnabled = enabled != 0
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		// Older schemas or a missing backup table are not inspection failures.
+		health.BackupConfigured = false
+	}
 	return health, nil
 }

@@ -159,6 +159,22 @@ func (c *Client) EnsureNetwork(ctx context.Context, projectID string) (string, e
 	return "", fmt.Errorf("docker: create network %s: %w", name, err)
 }
 
+// InspectImage returns the local image ID for ref without pulling. A missing
+// image is reported as ErrNotFound.
+func (c *Client) InspectImage(ctx context.Context, ref string) (string, error) {
+	if strings.TrimSpace(ref) == "" {
+		return "", errors.New("docker: image reference is required")
+	}
+	inspect, err := c.cli.ImageInspect(ctx, ref)
+	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return "", fmt.Errorf("docker: local image %s is not available: %w", ref, ErrNotFound)
+		}
+		return "", fmt.Errorf("docker: inspect local image %s: %w", ref, err)
+	}
+	return inspect.ID, nil
+}
+
 // EnsureImage inspects an image, pulling it when absent, and returns its ID.
 func (c *Client) EnsureImage(ctx context.Context, ref, registryAuth string) (string, error) {
 	if strings.TrimSpace(ref) == "" {
@@ -300,6 +316,60 @@ func (c *Client) inspect(ctx context.Context, id string, port nat.Port) (Contain
 		}
 	}
 	return info, nil
+}
+
+// ContainerStats is the lightweight CPU and memory sample used by the metrics
+// sampler.
+type ContainerStats struct {
+	CPUPercent       float64
+	MemoryRSSBytes   uint64
+	MemoryLimitBytes uint64
+}
+
+// Stats reads one non-streaming Docker stats sample for a container.
+func (c *Client) Stats(ctx context.Context, id string) (ContainerStats, error) {
+	resp, err := c.cli.ContainerStats(ctx, id, false)
+	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return ContainerStats{}, ErrNotFound
+		}
+		return ContainerStats{}, fmt.Errorf("docker: stats container %s: %w", id, err)
+	}
+	defer resp.Body.Close()
+	var raw container.StatsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&raw); err != nil {
+		return ContainerStats{}, fmt.Errorf("docker: decode stats %s: %w", id, err)
+	}
+	return computeStats(raw), nil
+}
+
+func computeStats(raw container.StatsResponse) ContainerStats {
+	var out ContainerStats
+	cpuDelta := float64(raw.CPUStats.CPUUsage.TotalUsage) - float64(raw.PreCPUStats.CPUUsage.TotalUsage)
+	systemDelta := float64(raw.CPUStats.SystemUsage) - float64(raw.PreCPUStats.SystemUsage)
+	online := raw.CPUStats.OnlineCPUs
+	if online == 0 {
+		online = uint32(len(raw.CPUStats.CPUUsage.PercpuUsage))
+	}
+	if online == 0 {
+		online = 1
+	}
+	if systemDelta > 0 && cpuDelta > 0 {
+		out.CPUPercent = (cpuDelta / systemDelta) * float64(online) * 100.0
+	}
+	rss := raw.MemoryStats.Stats["rss"]
+	if rss == 0 && raw.MemoryStats.Usage > 0 {
+		cache := raw.MemoryStats.Stats["cache"]
+		if raw.MemoryStats.Usage > cache {
+			rss = raw.MemoryStats.Usage - cache
+		}
+	}
+	if rss == 0 {
+		rss = raw.MemoryStats.Usage
+	}
+	out.MemoryRSSBytes = rss
+	out.MemoryLimitBytes = raw.MemoryStats.Limit
+	return out
 }
 
 // Stop stops a container gracefully. A missing container is not an error.

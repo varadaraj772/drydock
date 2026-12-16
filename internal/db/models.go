@@ -65,6 +65,46 @@ type AppServiceLink struct {
 	CreatedAt time.Time
 }
 
+// BackupConfig is the persisted scheduled backup configuration and last run
+// status. There is at most one row.
+type BackupConfig struct {
+	Enabled         bool
+	Interval        string
+	Dir             string
+	RetentionCount  int
+	IncludeServices bool
+	LastRunAt       time.Time
+	LastStatus      string
+	LastError       string
+	UpdatedAt       time.Time
+}
+
+// BackupRun records one scheduled-format backup execution.
+type BackupRun struct {
+	ID           string
+	StartedAt    time.Time
+	FinishedAt   time.Time
+	Status       string
+	SnapshotPath string
+	SnapshotSize int64
+	ServiceFiles int
+	Pruned       int
+	Error        string
+	CreatedAt    time.Time
+}
+
+// MetricSample is one lightweight container sample or lifecycle event.
+type MetricSample struct {
+	ID            int64
+	ProjectID     string
+	Timestamp     time.Time
+	CPUPercent    float64
+	MemoryRSSMB   float64
+	MemoryLimitMB float64
+	EventType     string
+	Detail        string
+}
+
 // Project is a deployable application.
 type Project struct {
 	ID                      string

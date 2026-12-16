@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 )
 
 // Config holds all instance paths. Every value can be overridden with an
@@ -23,6 +24,13 @@ type Config struct {
 	PublicURL      string
 	RailpackBin    string
 	BuildMemoryMB  int64
+
+	BackupEnabled         bool
+	BackupInterval        string
+	BackupDir             string
+	BackupRetention       int
+	BackupIncludeServices bool
+	MetricsInterval       time.Duration
 }
 
 // Load returns defaults with environment overrides applied.
@@ -41,6 +49,13 @@ func Load() Config {
 		PublicURL:      os.Getenv("DRYDOCK_PUBLIC_URL"),
 		RailpackBin:    env("DRYDOCK_RAILPACK", "railpack"),
 		BuildMemoryMB:  intEnv("DRYDOCK_BUILD_MEMORY_MB", 768),
+
+		BackupEnabled:         boolEnv("DRYDOCK_BACKUP_ENABLED", false),
+		BackupInterval:        env("DRYDOCK_BACKUP_INTERVAL", "24h"),
+		BackupDir:             env("DRYDOCK_BACKUP_DIR", filepath.Join(dataDir, "backups")),
+		BackupRetention:       int(positiveIntEnv("DRYDOCK_BACKUP_RETENTION", 7)),
+		BackupIncludeServices: boolEnv("DRYDOCK_BACKUP_INCLUDE_SERVICES", true),
+		MetricsInterval:       durationEnv("DRYDOCK_METRICS_INTERVAL", 60*time.Second),
 	}
 	return c
 }
@@ -61,7 +76,11 @@ func (c Config) Validate() error {
 
 // EnsureDirs creates the data and repository directories with 0700.
 func (c Config) EnsureDirs() error {
-	for _, dir := range []string{c.DataDir, c.ReposDir, filepath.Dir(c.DBPath), filepath.Dir(c.TOMLPath)} {
+	dirs := []string{c.DataDir, c.ReposDir, filepath.Dir(c.DBPath), filepath.Dir(c.TOMLPath)}
+	if c.BackupDir != "" {
+		dirs = append(dirs, c.BackupDir)
+	}
+	for _, dir := range dirs {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return fmt.Errorf("config: create %s: %w", dir, err)
 		}
@@ -90,6 +109,38 @@ func intEnv(key string, fallback int64) int64 {
 	}
 	parsed, err := strconv.ParseInt(value, 10, 64)
 	if err != nil || parsed < 0 {
+		return fallback
+	}
+	return parsed
+}
+
+func positiveIntEnv(key string, fallback int64) int64 {
+	value := intEnv(key, fallback)
+	if value <= 0 {
+		return fallback
+	}
+	return value
+}
+
+func boolEnv(key string, fallback bool) bool {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := strconv.ParseBool(value)
+	if err != nil {
+		return fallback
+	}
+	return parsed
+}
+
+func durationEnv(key string, fallback time.Duration) time.Duration {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
 		return fallback
 	}
 	return parsed
