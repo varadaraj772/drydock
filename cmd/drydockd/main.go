@@ -16,6 +16,7 @@ import (
 
 	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/api"
+	"github.com/varadaraj772/drydock/internal/backup"
 	"github.com/varadaraj772/drydock/internal/builder"
 	"github.com/varadaraj772/drydock/internal/buildinfo"
 	"github.com/varadaraj772/drydock/internal/caddy"
@@ -26,6 +27,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/gc"
 	"github.com/varadaraj772/drydock/internal/github"
+	"github.com/varadaraj772/drydock/internal/metrics"
 	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/registry"
@@ -169,6 +171,14 @@ func run() error {
 
 	collector := gc.New(database, dockerClient, gc.Options{DataPath: cfg.DataDir, Retain: 3, Logger: logger})
 	serviceManager := addons.New(database, dockerClient, manager, logger)
+	backupManager := backup.New(database, serviceManager, cfg, logger)
+	if _, err := backupManager.EnsureConfig(ctx); err != nil {
+		return fmt.Errorf("backup config: %w", err)
+	}
+	metricsManager := metrics.New(database, dockerClient, logger)
+	if cfg.MetricsInterval > 0 {
+		metricsManager.Interval = cfg.MetricsInterval
+	}
 	registryManager := registry.New(database, manager)
 	notifier := notify.New(database, manager, nil, logger)
 	notifier.SetRootContext(ctx)
@@ -208,6 +218,7 @@ func run() error {
 		Services:       serviceManager,
 		Registries:     registryManager,
 		Notifier:       notifier,
+		Backups:        backupManager,
 		GC:             collector,
 		Version:        buildinfo.Version,
 		Logger:         logger,
@@ -223,6 +234,8 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	backupManager.Start(ctx)
+	metricsManager.Start(ctx)
 	if token := apiServer.SetupToken(); token != "" {
 		url := publicSetupURL(cfg.PublicURL, token)
 		if url == "" {
@@ -269,6 +282,8 @@ func run() error {
 	case <-time.After(10 * time.Second):
 		logger.Warn("background jobs did not stop in time")
 	}
+	backupManager.Wait()
+	metricsManager.Wait()
 	notifier.Close()
 	caddyClient.CloseIdleConnections()
 	return nil

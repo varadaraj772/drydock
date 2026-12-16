@@ -2,12 +2,55 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
 )
+
+func TestBackupListAndPruneCommands(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "drydock.db")
+	database, err := db.Open(context.Background(), db.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	backupDir := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(backupDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	older := filepath.Join(backupDir, "drydock-20261216T100000.000000000Z.db")
+	newer := filepath.Join(backupDir, "drydock-20261216T110000.000000000Z.db")
+	serviceFile := filepath.Join(backupDir, "drydock-20261216T110000.000000000Z-primary.dump")
+	for _, path := range []string{older, newer, serviceFile} {
+		if err := os.WriteFile(path, []byte("backup"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := config.Config{DataDir: dir, DBPath: dbPath, BackupDir: backupDir}
+	if err := backupCmd(cfg, []string{"list"}); err != nil {
+		t.Fatalf("backup list: %v", err)
+	}
+	if err := backupCmd(cfg, []string{"prune", "--keep", "1"}); err != nil {
+		t.Fatalf("backup prune: %v", err)
+	}
+	if _, err := os.Stat(older); !os.IsNotExist(err) {
+		t.Fatalf("older backup still exists: %v", err)
+	}
+	for _, path := range []string{newer, serviceFile} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("newest backup set incomplete: %v", err)
+		}
+	}
+	if err := backupCmd(cfg, []string{"prune", "--keep", "0"}); err == nil {
+		t.Fatal("prune --keep 0 accepted")
+	}
+}
 
 func TestBackupAndSnapshotRestoreCommands(t *testing.T) {
 	dir := t.TempDir()

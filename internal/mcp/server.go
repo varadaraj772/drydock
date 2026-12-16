@@ -20,6 +20,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/docker"
 	diag "github.com/varadaraj772/drydock/internal/doctor"
 	"github.com/varadaraj772/drydock/internal/domaincheck"
+	"github.com/varadaraj772/drydock/internal/metrics"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
@@ -196,6 +197,10 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (callResult,
 		value, err = s.deployImage(ctx, args)
 	case "rollback_project":
 		value, err = s.rollbackProject(ctx, args)
+	case "reload_project":
+		value, err = s.reloadProject(ctx, args)
+	case "get_project_metrics":
+		value, err = s.getProjectMetrics(ctx, args)
 	case "service_lifecycle":
 		value, err = s.serviceLifecycle(ctx, args)
 	default:
@@ -503,6 +508,42 @@ func (s *Server) rollbackProject(ctx context.Context, raw json.RawMessage) (any,
 	return map[string]any{"deployment": deploymentSummary(dep)}, nil
 }
 
+func (s *Server) reloadProject(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		Project string `json:"project"`
+	}
+	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	if s.deps.Pipeline == nil {
+		return nil, errors.New("deployment engine is not configured")
+	}
+	project, err := s.resolveProject(ctx, args.Project)
+	if err != nil {
+		return nil, err
+	}
+	dep, err := s.deps.Pipeline.ReloadProject(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"deployment": deploymentSummary(dep)}, nil
+}
+
+func (s *Server) getProjectMetrics(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		Project string `json:"project"`
+		Window  string `json:"window"`
+	}
+	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	project, err := s.resolveProject(ctx, args.Project)
+	if err != nil {
+		return nil, err
+	}
+	return metrics.Query(ctx, s.deps.DB, project.ID, strings.TrimSpace(args.Window))
+}
+
 func (s *Server) serviceLifecycle(ctx context.Context, raw json.RawMessage) (any, error) {
 	var args struct {
 		Service string `json:"service"`
@@ -597,6 +638,13 @@ func tools() []tool {
 		}, "project", "image_ref")},
 		{Name: "rollback_project", Description: "Redeploy the previous healthy image for a project.", InputSchema: object(map[string]any{
 			"project": stringProp("Project ID or slug."),
+		}, "project")},
+		{Name: "reload_project", Description: "Reload config and secrets on the active local image with a zero-downtime blue/green swap.", InputSchema: object(map[string]any{
+			"project": stringProp("Project ID or slug."),
+		}, "project")},
+		{Name: "get_project_metrics", Description: "Return bounded CPU and memory samples plus recent crash and rollback events.", InputSchema: object(map[string]any{
+			"project": stringProp("Project ID or slug."),
+			"window":  stringProp("Window such as 1h, 6h or 24h. Defaults to 1h."),
 		}, "project")},
 		{Name: "service_lifecycle", Description: "Start, stop, restart or inspect an optional database service.", InputSchema: object(map[string]any{
 			"service": stringProp("Service name or ID."),

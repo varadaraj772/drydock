@@ -195,6 +195,7 @@ func Run(ctx context.Context, opts Options) Report {
 			Critical: integrityStatus == StatusFail, Message: health.Integrity})
 		add(Check{ID: "sqlite.schema", Label: "SQLite schema", Status: StatusInfo,
 			Message: fmt.Sprintf("version %d", health.SchemaVersion)})
+		add(backupCheck(health))
 	}
 
 	if opts.Version != "" {
@@ -249,6 +250,36 @@ func diskCheck(id, label, path string) Check {
 	}
 	return Check{ID: id, Label: label, Status: status,
 		Message: fmt.Sprintf("%s free on %s", formatBytes(free), path)}
+}
+
+func backupCheck(health db.Health) Check {
+	check := Check{ID: "backup.schedule", Label: "Scheduled backups"}
+	if !health.BackupConfigured {
+		check.Status = StatusInfo
+		check.Message = "not configured"
+		return check
+	}
+	if !health.BackupEnabled {
+		check.Status = StatusInfo
+		if health.BackupLastStatus == "" {
+			check.Message = "disabled"
+		} else {
+			check.Message = fmt.Sprintf("disabled; last run %s at %s", health.BackupLastStatus, health.BackupLastRunAt)
+		}
+		return check
+	}
+	switch health.BackupLastStatus {
+	case "success":
+		check.Status = StatusOK
+		check.Message = fmt.Sprintf("last run succeeded at %s", health.BackupLastRunAt)
+	case "failed":
+		check.Status = StatusWarn
+		check.Message = fmt.Sprintf("last run failed at %s: %s", health.BackupLastRunAt, health.BackupLastError)
+	default:
+		check.Status = StatusWarn
+		check.Message = "enabled; no backup run recorded yet"
+	}
+	return check
 }
 
 func masterKeyCheck(path string) Check {

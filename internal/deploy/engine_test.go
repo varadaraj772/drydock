@@ -26,6 +26,11 @@ type fakeRuntime struct {
 	ensureErr  error
 	createErr  error
 	removeErr  error
+
+	ensureImageCalls  int
+	inspectImageCalls int
+	inspectImageID    string
+	inspectImageErr   error
 }
 
 func (f *fakeRuntime) EnsureNetwork(_ context.Context, projectID string) (string, error) {
@@ -37,6 +42,9 @@ func (f *fakeRuntime) EnsureNetwork(_ context.Context, projectID string) (string
 }
 
 func (f *fakeRuntime) EnsureImage(_ context.Context, _, _ string) (string, error) {
+	f.mu.Lock()
+	f.ensureImageCalls++
+	f.mu.Unlock()
 	if f.ensureErr != nil {
 		return "", f.ensureErr
 	}
@@ -44,6 +52,19 @@ func (f *fakeRuntime) EnsureImage(_ context.Context, _, _ string) (string, error
 		return "sha256:candidate", nil
 	}
 	return f.imageID, nil
+}
+
+func (f *fakeRuntime) InspectImage(_ context.Context, ref string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.inspectImageCalls++
+	if f.inspectImageErr != nil {
+		return "", f.inspectImageErr
+	}
+	if f.inspectImageID != "" {
+		return f.inspectImageID, nil
+	}
+	return ref, nil
 }
 
 func (f *fakeRuntime) CreateAndStart(_ context.Context, spec docker.ContainerSpec) (docker.ContainerInfo, error) {
@@ -283,6 +304,9 @@ func TestDeploySuccessSwapsAndDrainsOld(t *testing.T) {
 	if project.PreviousHealthyImageRef != "old:1" || project.PreviousHealthyImageID != "sha256:old" || project.PreviousHealthyConfig == "" {
 		t.Fatalf("previous healthy checkpoint = %+v", project)
 	}
+	if events := metricEvents(t, d, f.project.ID); !contains(events, "deploy") {
+		t.Fatalf("deploy marker missing: %v", events)
+	}
 	images, _ := d.ListProjectImages(context.Background(), f.project.ID)
 	if len(images) != 1 || images[0].ImageID != "sha256:candidate" {
 		t.Fatalf("image records = %+v", images)
@@ -295,6 +319,105 @@ func TestDeploySuccessSwapsAndDrainsOld(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("pruner was not invoked")
+	}
+}
+
+func TestConfigReloadUsesLocalImageAndRecordsEvent(t *testing.T) {
+	d := newDB(t)
+	f := setupFixture(t, d, true)
+	rt := &fakeRuntime{inspectImageID: "sha256:local"}
+	px := &fakeProxy{}
+	e := testEngine(d, rt, px, nil, fakeProber{})
+
+	dep, err := e.Deploy(context.Background(), deploy.Request{
+		ProjectID: f.project.ID, DeploymentID: f.current.ID,
+		ConfigOnly: true, ImageID: "sha256:local",
+		Env: []string{"NEW_SECRET=reloaded"},
+	})
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if dep.Status != db.DeployActive {
+		t.Fatalf("status = %s, want ACTIVE", dep.Status)
+	}
+	if rt.ensureImageCalls != 0 {
+		t.Fatalf("EnsureImage called %d times on config reload", rt.ensureImageCalls)
+	}
+	if rt.inspectImageCalls != 1 {
+		t.Fatalf("InspectImage called %d times, want 1", rt.inspectImageCalls)
+	}
+	if rt.createSpec.Image != "sha256:local" {
+		t.Fatalf("container image = %q, want local image ID", rt.createSpec.Image)
+	}
+	if rt.createSpec.Env[0] != "NEW_SECRET=reloaded" {
+		t.Fatalf("reloaded env not passed: %v", rt.createSpec.Env)
+	}
+	if rt.createSpec.MemoryBytes != 256<<20 || rt.createSpec.NanoCPUs != 500_000_000 || rt.createSpec.PidsLimit != 64 {
+		t.Fatalf("resource limits not reused: %+v", rt.createSpec)
+	}
+	if len(px.swaps) != 1 || px.swaps[0] != "127.0.0.1:41000" {
+		t.Fatalf("proxy swaps = %v", px.swaps)
+	}
+	project, _ := d.GetProject(context.Background(), f.project.ID)
+	if project.PreviousHealthyImageID != "sha256:old" {
+		t.Fatalf("checkpoint not recorded: %+v", project)
+	}
+	events := metricEvents(t, d, f.project.ID)
+	if !contains(events, "reload") {
+		t.Fatalf("reload metric event missing: %v", events)
+	}
+}
+
+func TestConfigReloadMissingLocalImageFails(t *testing.T) {
+	d := newDB(t)
+	f := setupFixture(t, d, true)
+	rt := &fakeRuntime{inspectImageErr: errors.New("not found")}
+	px := &fakeProxy{}
+	e := testEngine(d, rt, px, nil, fakeProber{})
+
+	_, err := e.Deploy(context.Background(), deploy.Request{
+		ProjectID: f.project.ID, DeploymentID: f.current.ID,
+		ConfigOnly: true, ImageID: "sha256:gone",
+	})
+	if !errors.Is(err, deploy.ErrDeployFailed) {
+		t.Fatalf("error = %v, want ErrDeployFailed", err)
+	}
+	if rt.ensureImageCalls != 0 {
+		t.Fatalf("EnsureImage called on missing local image")
+	}
+	if len(px.swaps) != 0 {
+		t.Fatalf("proxy swapped on missing local image: %v", px.swaps)
+	}
+	stored, _ := d.GetDeployment(context.Background(), f.current.ID)
+	if stored.Status != db.DeployFailed || stored.FailureReason != "local_image" {
+		t.Fatalf("stored failure = %+v", stored)
+	}
+}
+
+func TestConfigReloadHealthFailureKeepsPrevious(t *testing.T) {
+	d := newDB(t)
+	f := setupFixture(t, d, true)
+	rt := &fakeRuntime{inspectImageID: "sha256:local"}
+	px := &fakeProxy{}
+	e := testEngine(d, rt, px, nil, fakeProber{err: errors.New("unhealthy")})
+
+	_, err := e.Deploy(context.Background(), deploy.Request{
+		ProjectID: f.project.ID, DeploymentID: f.current.ID,
+		ConfigOnly: true, ImageID: "sha256:local",
+	})
+	if !errors.Is(err, deploy.ErrDeployFailed) {
+		t.Fatalf("error = %v, want ErrDeployFailed", err)
+	}
+	if len(px.swaps) != 0 || len(px.ensure) != 0 {
+		t.Fatalf("proxy changed on failed reload: ensure=%v swaps=%v", px.ensure, px.swaps)
+	}
+	prev, _ := d.GetDeployment(context.Background(), f.previous.ID)
+	if prev.Status != db.DeployActive {
+		t.Fatalf("previous deployment = %s, want ACTIVE", prev.Status)
+	}
+	stored, _ := d.GetDeployment(context.Background(), f.current.ID)
+	if stored.Status != db.DeployFailed || stored.FailureReason != "health_probe" {
+		t.Fatalf("stored failure = %+v", stored)
 	}
 }
 
@@ -387,6 +510,17 @@ func TestPostSwitchCrashRollsBack(t *testing.T) {
 					stored.FailureReason, stored.FailureExitCode, stored.FailureOOMKilled,
 					tc.reason, tc.exit, tc.oom)
 			}
+			events := metricEvents(t, d, f.project.ID)
+			if !contains(events, "rollback") {
+				t.Fatalf("rollback marker missing: %v", events)
+			}
+			crashEvent := "exit"
+			if tc.oom {
+				crashEvent = "oom_kill"
+			}
+			if !contains(events, crashEvent) {
+				t.Fatalf("%s marker missing: %v", crashEvent, events)
+			}
 			prev, _ := d.GetDeployment(context.Background(), f.previous.ID)
 			if prev.Status != db.DeployActive {
 				t.Fatalf("previous status = %s, want ACTIVE", prev.Status)
@@ -472,4 +606,28 @@ func TestDeployImagePullFailure(t *testing.T) {
 	if len(px.ensure) != 0 || len(px.swaps) != 0 {
 		t.Fatal("proxy touched on pull failure")
 	}
+}
+
+func metricEvents(t *testing.T, d *db.DB, projectID string) []string {
+	t.Helper()
+	rows, err := d.ListProjectMetrics(context.Background(), projectID, time.Time{}, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	for _, row := range rows {
+		if row.EventType != "sample" {
+			events = append(events, row.EventType)
+		}
+	}
+	return events
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }

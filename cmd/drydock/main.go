@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
+	"github.com/varadaraj772/drydock/internal/backup"
 	"github.com/varadaraj772/drydock/internal/buildinfo"
 	"github.com/varadaraj772/drydock/internal/caddy"
 	"github.com/varadaraj772/drydock/internal/config"
@@ -42,7 +44,8 @@ Commands:
   doctor     Check host, Docker, Caddy, key and SQLite diagnostics
   export     Write drydock.toml topology and optional encrypted secrets
   restore    Reconcile TOML or restore a SQLite snapshot
-  backup     Write an online-consistent SQLite snapshot
+  backup     Write, list or prune scheduled SQLite snapshots
+  reload     Reload config and secrets on the active local image
   rollback   Redeploy the last healthy image without rebuilding
   deploy-image  Deploy a prebuilt OCI image to a project
   domain     Check DNS, ports, Caddy and TLS for a domain
@@ -58,9 +61,10 @@ Export flags:
   --with-secrets      Include an encrypted secret bundle
   --bundle PATH       Encrypted bundle destination (required with --with-secrets)
 
-Backup flags:
-  --out PATH          SQLite snapshot destination
-  --db PATH           SQLite database path
+Backup commands:
+  drydock backup --out PATH        Write an online SQLite snapshot
+  drydock backup list              List scheduled backup files
+  drydock backup prune --keep N    Keep the newest N timestamped backup sets
 
 Restore flags:
   --in PATH           TOML source, or - for stdin
@@ -101,6 +105,8 @@ func run(args []string) error {
 		return restoreCmd(cfg, rest)
 	case "backup":
 		return backupCmd(cfg, rest)
+	case "reload":
+		return reloadCmd(cfg, rest)
 	case "rollback":
 		return rollbackCmd(cfg, rest)
 	case "deploy-image":
@@ -267,6 +273,14 @@ func exportCmd(cfg config.Config, args []string) error {
 }
 
 func backupCmd(cfg config.Config, args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "list":
+			return backupListCmd(cfg, args[1:])
+		case "prune":
+			return backupPruneCmd(cfg, args[1:])
+		}
+	}
 	fs := flag.NewFlagSet("drydock backup", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	out := fs.String("out", filepath.Join(cfg.DataDir, "drydock-backup.db"), "SQLite snapshot destination")
@@ -284,6 +298,71 @@ func backupCmd(cfg config.Config, args []string) error {
 	fmt.Printf("backup: %s (%d bytes)\n", *out, size)
 	fmt.Fprintf(os.Stderr, "IMPORTANT: back up the master encryption key separately: %s\n", cfg.MasterKeyPath)
 	fmt.Fprintln(os.Stderr, "Environment secrets are encrypted at rest and cannot be restored without that key.")
+	return nil
+}
+
+func backupListCmd(cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("drydock backup list", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	ctx := context.Background()
+	database, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	manager := backup.New(database, nil, cfg, nil)
+	snapshots, err := manager.ListSnapshots(ctx)
+	if err != nil {
+		return err
+	}
+	if len(snapshots) == 0 {
+		fmt.Println("no scheduled backup files")
+		return nil
+	}
+	fmt.Printf("%-20s %-8s %-18s %10s %s\n", "TIMESTAMP", "KIND", "SERVICE", "SIZE", "NAME")
+	for _, snapshot := range snapshots {
+		fmt.Printf("%-20s %-8s %-18s %10d %s\n",
+			snapshot.Timestamp.UTC().Format(time.RFC3339), snapshot.Kind, snapshot.Service,
+			snapshot.Size, snapshot.Name)
+	}
+	return nil
+}
+
+func backupPruneCmd(cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("drydock backup prune", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	keep := fs.Int("keep", 0, "number of newest backup sets to keep")
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if *keep < 1 {
+		return errors.New("--keep must be at least 1")
+	}
+	ctx := context.Background()
+	database, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	manager := backup.New(database, nil, cfg, nil)
+	removed, err := manager.Prune(ctx, *keep)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("pruned %d old backup files (kept %d newest sets)\n", removed, *keep)
 	return nil
 }
 

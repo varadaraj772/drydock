@@ -414,6 +414,90 @@ func TestDeployProjectImageUsesRegistryAuth(t *testing.T) {
 	}
 }
 
+func TestReloadProjectUsesActiveLocalImageAndLatestEnv(t *testing.T) {
+	d, project, old := fixture(t, db.BuildModeRemote)
+	dep := &fakeDeployer{ch: make(chan deploy.Request, 1)}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: dep,
+		Services: fakeServices{}, DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	created, err := p.ReloadProject(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ImageID != old.ImageID || created.ImageRef != old.ImageRef {
+		t.Fatalf("reload deployment = %+v, want image %s/%s", created, old.ImageRef, old.ImageID)
+	}
+	select {
+	case req := <-dep.ch:
+		if !req.ConfigOnly || req.ImageID != old.ImageID {
+			t.Fatalf("reload request = %+v", req)
+		}
+		env := strings.Join(req.Env, "\n")
+		if !strings.Contains(env, "RUNTIME_SECRET=runtime-value") ||
+			!strings.Contains(env, "DATABASE_URL=postgres://app:secret@drydock-svc-db:5432/app") {
+			t.Fatalf("reload env missing values: %v", req.Env)
+		}
+		if len(req.ExtraNetworks) != 1 || req.ExtraNetworks[0] != "drydock-internal" {
+			t.Fatalf("reload networks = %v", req.ExtraNetworks)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload did not reach deployer")
+	}
+	p.Wait()
+}
+
+func TestReloadProjectFallsBackToCheckpoint(t *testing.T) {
+	d, project, old := fixture(t, db.BuildModeRemote)
+	// Remove active deployment so the reload must use the checkpoint.
+	if _, err := d.Writer().ExecContext(context.Background(), `UPDATE deployments SET status = ? WHERE project_id = ?`, db.DeploySuperseded, project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetProjectPreviousHealthy(context.Background(), project.ID, old.ImageRef, old.ImageID, "checkpoint-1", "{}"); err != nil {
+		t.Fatal(err)
+	}
+	dep := &fakeDeployer{ch: make(chan deploy.Request, 1)}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: dep,
+		DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	created, err := p.ReloadProject(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.ImageID != old.ImageID || created.ImageRef != old.ImageRef || created.CommitSHA != "checkpoint-1" {
+		t.Fatalf("checkpoint reload = %+v", created)
+	}
+	select {
+	case req := <-dep.ch:
+		if !req.ConfigOnly || req.ImageID != old.ImageID {
+			t.Fatalf("reload request = %+v", req)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("reload did not reach deployer")
+	}
+	p.Wait()
+}
+
+func TestReloadProjectRequiresLocalImage(t *testing.T) {
+	d, err := db.Open(context.Background(), db.Options{Path: filepath.Join(t.TempDir(), "drydock.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	project, err := d.CreateProject(context.Background(), "Fresh", "fresh", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: &fakeDeployer{},
+		DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	if _, err := p.ReloadProject(context.Background(), project.ID); !errors.Is(err, pipeline.ErrNoLocalImage) {
+		t.Fatalf("error = %v, want ErrNoLocalImage", err)
+	}
+}
+
 func TestDeploymentNotifications(t *testing.T) {
 	cases := []struct {
 		name       string

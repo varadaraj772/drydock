@@ -43,6 +43,7 @@ type deployFailure struct {
 type Runtime interface {
 	EnsureNetwork(ctx context.Context, projectID string) (string, error)
 	EnsureImage(ctx context.Context, ref, registryAuth string) (string, error)
+	InspectImage(ctx context.Context, ref string) (string, error)
 	CreateAndStart(ctx context.Context, spec docker.ContainerSpec) (docker.ContainerInfo, error)
 	Inspect(ctx context.Context, id string) (docker.ContainerInfo, error)
 	Stop(ctx context.Context, id string, timeout time.Duration) error
@@ -134,6 +135,12 @@ type Request struct {
 	HealthMode    HealthMode
 	HealthPath    string
 	ExtraNetworks []string
+
+	// ConfigOnly reuses an existing local image ID instead of pulling or
+	// building. The deployment still runs the normal readiness, proxy swap,
+	// stability and rollback path.
+	ConfigOnly bool
+	ImageID    string
 }
 
 // Engine executes deployments.
@@ -252,22 +259,38 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		}
 	}
 
-	// PULLING
-	if err := e.transition(ctx, dep, db.DeployPulling); err != nil {
-		return e.fail(ctx, dep, "pull state", err)
-	}
-	imageID, err := e.Runtime.EnsureImage(ctx, dep.ImageRef, req.RegistryAuth)
-	if err != nil {
-		return e.fail(ctx, dep, "pull image", err)
-	}
-	dep.ImageID = imageID
-	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
-		return e.fail(ctx, dep, "record image", err)
-	}
-	// Track the pulled image immediately so failed candidates can be pruned by
-	// a later GC pass instead of leaking on disk.
-	if err := e.DB.RecordImage(ctx, project.ID, dep.ImageRef, dep.ImageID); err != nil {
-		e.Logger.Warn("record candidate image failed", "project", project.ID, "err", err)
+	if req.ConfigOnly {
+		imageID := dep.ImageID
+		if imageID == "" {
+			imageID = req.ImageID
+		}
+		resolved, err := e.Runtime.InspectImage(ctx, imageID)
+		if err != nil {
+			return e.fail(ctx, dep, "local image", fmt.Errorf(
+				"no local image is available for config reload; deploy the project once first: %w", err))
+		}
+		dep.ImageID = resolved
+		if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
+			return e.fail(ctx, dep, "record image", err)
+		}
+	} else {
+		// PULLING
+		if err := e.transition(ctx, dep, db.DeployPulling); err != nil {
+			return e.fail(ctx, dep, "pull state", err)
+		}
+		imageID, err := e.Runtime.EnsureImage(ctx, dep.ImageRef, req.RegistryAuth)
+		if err != nil {
+			return e.fail(ctx, dep, "pull image", err)
+		}
+		dep.ImageID = imageID
+		if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
+			return e.fail(ctx, dep, "record image", err)
+		}
+		// Track the pulled image immediately so failed candidates can be pruned
+		// by a later GC pass instead of leaking on disk.
+		if err := e.DB.RecordImage(ctx, project.ID, dep.ImageRef, dep.ImageID); err != nil {
+			e.Logger.Warn("record candidate image failed", "project", project.ID, "err", err)
+		}
 	}
 
 	// STARTING_CANDIDATE
@@ -289,11 +312,15 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 	if cpus <= 0 {
 		cpus = 1_000_000_000
 	}
+	imageForContainer := dep.ImageRef
+	if req.ConfigOnly && dep.ImageID != "" {
+		imageForContainer = dep.ImageID
+	}
 	info, err := e.Runtime.CreateAndStart(ctx, docker.ContainerSpec{
 		ProjectID:     project.ID,
 		DeploymentID:  dep.ID,
 		Name:          containerName,
-		Image:         dep.ImageRef,
+		Image:         imageForContainer,
 		Cmd:           req.Command,
 		Env:           req.Env,
 		NetworkName:   network,
@@ -406,6 +433,11 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 	if err := e.transition(ctx, dep, db.DeployActive); err != nil {
 		return e.fail(ctx, dep, "activate", err)
 	}
+	eventType := "deploy"
+	if req.ConfigOnly {
+		eventType = "reload"
+	}
+	e.recordEvent(ctx, project.ID, eventType, dep.ImageRef)
 	if previous != nil && previous.ImageRef != "" {
 		configJSON, _ := json.Marshal(build)
 		if err := e.DB.SetProjectPreviousHealthy(ctx, project.ID, previous.ImageRef, previous.ImageID, previous.CommitSHA, string(configJSON)); err != nil {
@@ -413,7 +445,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		}
 	}
 
-	if e.Pruner != nil {
+	if e.Pruner != nil && !req.ConfigOnly {
 		go e.prune(project.ID)
 	}
 	return dep, nil
@@ -434,6 +466,12 @@ func (e *Engine) prepareDeployment(ctx context.Context, projectID string, req Re
 		if req.CommitSHA != "" && dep.CommitSHA == "" {
 			dep.CommitSHA = req.CommitSHA
 		}
+		if req.ImageID != "" && dep.ImageID == "" {
+			dep.ImageID = req.ImageID
+		}
+		if req.ConfigOnly && dep.ImageID == "" {
+			return nil, errors.New("deploy: config reload requires an existing local image")
+		}
 		if dep.ImageRef == "" {
 			return nil, errors.New("deploy: image reference is required")
 		}
@@ -442,11 +480,15 @@ func (e *Engine) prepareDeployment(ctx context.Context, projectID string, req Re
 	if req.ImageRef == "" {
 		return nil, errors.New("deploy: image reference is required")
 	}
+	if req.ConfigOnly && req.ImageID == "" {
+		return nil, errors.New("deploy: config reload requires an existing local image")
+	}
 	dep := &db.Deployment{
 		ProjectID: projectID,
 		Status:    db.DeployQueued,
 		ImageRef:  req.ImageRef,
 		CommitSHA: req.CommitSHA,
+		ImageID:   req.ImageID,
 	}
 	if err := e.DB.CreateDeployment(ctx, dep); err != nil {
 		return nil, err
@@ -489,6 +531,15 @@ func (e *Engine) transition(ctx context.Context, dep *db.Deployment, status stri
 func (e *Engine) report(ctx context.Context, deploymentID, status string) {
 	if e.Report != nil {
 		e.Report(context.WithoutCancel(ctx), deploymentID, status)
+	}
+}
+
+func (e *Engine) recordEvent(ctx context.Context, projectID, eventType, detail string) {
+	if e.DB == nil || projectID == "" {
+		return
+	}
+	if err := e.DB.InsertMetricEvent(ctx, projectID, eventType, detail); err != nil {
+		e.Logger.Warn("record metric event failed", "project", projectID, "event", eventType, "err", err)
 	}
 }
 
@@ -557,6 +608,12 @@ func (e *Engine) rollback(dep *db.Deployment, previous *db.Deployment, host stri
 	if err := e.DB.UpdateDeployment(ctx, dep); err != nil {
 		e.Logger.Error("record rolled back deployment", "deployment", dep.ID, "err", err)
 	}
+	if failure.oomKilled {
+		e.recordEvent(ctx, dep.ProjectID, "oom_kill", fmt.Sprintf("exit_code=%d", failure.exitCode))
+	} else if failure.reason == "exit_code" || failure.reason == "restart_loop" {
+		e.recordEvent(ctx, dep.ProjectID, "exit", fmt.Sprintf("exit_code=%d", failure.exitCode))
+	}
+	e.recordEvent(ctx, dep.ProjectID, "rollback", dep.FailureReason)
 	e.report(ctx, dep.ID, db.DeployRolledBack)
 	return dep, fmt.Errorf("%w: %s", ErrRolledBack, reason)
 }

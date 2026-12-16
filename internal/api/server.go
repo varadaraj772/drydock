@@ -22,6 +22,7 @@ import (
 
 	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/auth"
+	"github.com/varadaraj772/drydock/internal/backup"
 	"github.com/varadaraj772/drydock/internal/caddy"
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
@@ -46,6 +47,7 @@ type Options struct {
 	Services   *addons.Manager
 	Registries *registry.Manager
 	Notifier   *notify.Manager
+	Backups    *backup.Manager
 	GC         *gc.Collector
 	Version    string
 	Logger     *slog.Logger
@@ -72,6 +74,7 @@ type Server struct {
 	services   *addons.Manager
 	registries *registry.Manager
 	notifier   *notify.Manager
+	backups    *backup.Manager
 	gc         *gc.Collector
 	version    string
 	log        *slog.Logger
@@ -111,6 +114,7 @@ func New(opts Options) (*Server, error) {
 		services:   opts.Services,
 		registries: opts.Registries,
 		notifier:   opts.Notifier,
+		backups:    opts.Backups,
 		gc:         opts.GC,
 		version:    opts.Version,
 		log:        opts.Logger,
@@ -202,6 +206,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /api/notifications/{id}", s.admin(s.handleUpdateNotification))
 	mux.Handle("DELETE /api/notifications/{id}", s.admin(s.handleDeleteNotification))
 	mux.Handle("POST /api/notifications/{id}/test", s.admin(s.handleTestNotification))
+	mux.Handle("GET /api/backups", s.admin(s.handleListBackups))
+	mux.Handle("GET /api/backups/config", s.admin(s.handleGetBackupConfig))
+	mux.Handle("PUT /api/backups/config", s.admin(s.handleUpdateBackupConfig))
+	mux.Handle("POST /api/backups/run", s.admin(s.handleRunBackup))
 	mux.Handle("GET /api/domains/check", s.admin(s.handleDomainCheck))
 	mux.Handle("POST /api/compose/preview", s.admin(s.handleComposePreview))
 	mux.Handle("POST /api/compose/apply", s.admin(s.handleComposeApply))
@@ -228,6 +236,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/projects/{id}/deployments", s.protect(s.handleListDeployments))
 	mux.Handle("POST /api/projects/{id}/deployments", s.protect(s.handleTriggerDeployment))
 	mux.Handle("POST /api/projects/{id}/deploy-image", s.protect(s.handleDeployImage))
+	mux.Handle("POST /api/projects/{id}/reload", s.protect(s.handleProjectReload))
+	mux.Handle("GET /api/projects/{id}/metrics", s.protect(s.handleProjectMetrics))
 	mux.Handle("GET /api/projects/{id}/workflow", s.protect(s.handleWorkflow))
 	mux.Handle("POST /api/projects/{id}/rollback", s.protect(s.handleProjectRollback))
 	mux.Handle("GET /api/projects/{id}/services", s.protect(s.handleProjectServices))

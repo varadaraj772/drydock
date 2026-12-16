@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/varadaraj772/drydock/internal/config"
@@ -89,6 +90,24 @@ func TestRunReportsHealthyHost(t *testing.T) {
 	}
 	if statuses["sqlite.wal"] == StatusFail {
 		t.Error("SQLite WAL check failed")
+	}
+}
+
+func TestBackupCheck(t *testing.T) {
+	if check := backupCheck(db.Health{}); check.Status != StatusInfo {
+		t.Fatalf("unconfigured backup check = %+v", check)
+	}
+	check := backupCheck(db.Health{BackupConfigured: true, BackupEnabled: true, BackupLastStatus: "success", BackupLastRunAt: "2026-12-16T08:00:00Z"})
+	if check.Status != StatusOK {
+		t.Fatalf("success backup check = %+v", check)
+	}
+	check = backupCheck(db.Health{BackupConfigured: true, BackupEnabled: true, BackupLastStatus: "failed", BackupLastError: "disk full"})
+	if check.Status != StatusWarn || !strings.Contains(check.Message, "disk full") {
+		t.Fatalf("failed backup check = %+v", check)
+	}
+	check = backupCheck(db.Health{BackupConfigured: true, BackupEnabled: true})
+	if check.Status != StatusWarn {
+		t.Fatalf("never-run backup check = %+v", check)
 	}
 }
 

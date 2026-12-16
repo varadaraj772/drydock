@@ -33,6 +33,10 @@ var ErrImageProject = errors.New("pipeline: project deploys a prebuilt image")
 // ErrNoPreviousImage indicates there is no stable rollback checkpoint.
 var ErrNoPreviousImage = errors.New("pipeline: no previous healthy image available")
 
+// ErrNoLocalImage indicates a config reload has no active or checkpointed
+// local image to reuse.
+var ErrNoLocalImage = errors.New("pipeline: no active or checkpointed local image available; deploy the project once first")
+
 // ImageBuilder is the builder surface used by the pipeline.
 type ImageBuilder interface {
 	Fetch(ctx context.Context, req builder.FetchRequest) error
@@ -311,6 +315,44 @@ func (p *Pipeline) RollbackProject(ctx context.Context, projectID string) (*db.D
 	return p.DeployImage(ctx, projectID, project.PreviousHealthyImageRef, project.PreviousHealthyCommit)
 }
 
+// ReloadProject runs a fast config-only blue/green deploy from the project's
+// active or checkpointed local image without rebuilding or repulling.
+func (p *Pipeline) ReloadProject(ctx context.Context, projectID string) (*db.Deployment, error) {
+	project, err := p.db.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	imageRef, imageID, commit := "", "", ""
+	active, err := p.db.ActiveDeployment(ctx, projectID)
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return nil, err
+	}
+	if err == nil && active != nil && active.ImageID != "" && active.ImageRef != "" {
+		imageRef, imageID, commit = active.ImageRef, active.ImageID, active.CommitSHA
+	}
+	if imageID == "" && project.PreviousHealthyImageID != "" && project.PreviousHealthyImageRef != "" {
+		imageRef = project.PreviousHealthyImageRef
+		imageID = project.PreviousHealthyImageID
+		commit = project.PreviousHealthyCommit
+	}
+	if imageID == "" || imageRef == "" {
+		return nil, ErrNoLocalImage
+	}
+	dep := &db.Deployment{
+		ProjectID: projectID,
+		Status:    db.DeployQueued,
+		CommitSHA: commit,
+		ImageRef:  imageRef,
+		ImageID:   imageID,
+	}
+	if err := p.db.CreateDeployment(ctx, dep); err != nil {
+		return nil, err
+	}
+	p.writeLog(projectID, dep.ID, "Config reload requested using local image "+imageRef)
+	p.start(func() { p.runReload(projectID, dep.ID, imageID) })
+	return dep, nil
+}
+
 // Rollback redeploys an earlier image through the blue/green engine.
 func (p *Pipeline) Rollback(ctx context.Context, target *db.Deployment) (*db.Deployment, error) {
 	if target == nil || target.ProjectID == "" {
@@ -410,7 +452,21 @@ func (p *Pipeline) runDeploy(projectID, deploymentID string) {
 	p.runDeployLocked(projectID, deploymentID)
 }
 
+func (p *Pipeline) runReload(projectID, deploymentID, imageID string) {
+	unlock, err := p.lock(p.root, projectID)
+	if err != nil {
+		p.log.Warn("reload lock canceled", "project", projectID, "deployment", deploymentID, "err", err)
+		return
+	}
+	defer unlock()
+	p.runDeployLockedWithOptions(projectID, deploymentID, true, imageID)
+}
+
 func (p *Pipeline) runDeployLocked(projectID, deploymentID string) {
+	p.runDeployLockedWithOptions(projectID, deploymentID, false, "")
+}
+
+func (p *Pipeline) runDeployLockedWithOptions(projectID, deploymentID string, configOnly bool, imageID string) {
 	ctx, cancel := context.WithTimeout(p.root, 45*time.Minute)
 	defer cancel()
 
@@ -446,13 +502,19 @@ func (p *Pipeline) runDeployLocked(projectID, deploymentID string) {
 			extraNetworks = []string{network}
 		}
 	}
-	p.writeLog(projectID, deploymentID, "Deploying candidate for "+project.Slug)
+	action := "Deploying candidate for "
+	if configOnly {
+		action = "Reloading configuration for "
+	}
+	p.writeLog(projectID, deploymentID, action+project.Slug)
 	_, err = p.deployer.Deploy(ctx, deploy.Request{
 		ProjectID:     projectID,
 		DeploymentID:  deploymentID,
 		Env:           env,
 		RegistryAuth:  p.registryAuth(ctx, project),
 		ExtraNetworks: extraNetworks,
+		ConfigOnly:    configOnly,
+		ImageID:       imageID,
 	})
 	if err != nil {
 		p.writeLog(projectID, deploymentID, "Deploy finished with error: "+err.Error())
