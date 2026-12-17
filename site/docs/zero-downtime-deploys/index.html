@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Zero-Downtime Blue/Green Deploys and Automatic Rollback in Drydock</title>
+  <meta name="description" content="How Drydock releases work: readiness-gated blue/green swaps through Caddy, a 30 second stability window, automatic rollback on crash or OOM, and manual rollback.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <link rel="canonical" href="https://drydock.varada.me/docs/zero-downtime-deploys/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Drydock">
+  <meta property="og:title" content="Zero-Downtime Blue/Green Deploys and Automatic Rollback in Drydock">
+  <meta property="og:description" content="How Drydock releases work: readiness-gated blue/green swaps through Caddy, a 30 second stability window, automatic rollback on crash or OOM, and manual rollback.">
+  <meta property="og:url" content="https://drydock.varada.me/docs/zero-downtime-deploys/">
+  <meta property="og:image" content="https://drydock.varada.me/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Zero-Downtime Blue/Green Deploys and Automatic Rollback in Drydock">
+  <meta name="twitter:description" content="How Drydock releases work: readiness-gated blue/green swaps through Caddy, a 30 second stability window, automatic rollback on crash or OOM, and manual rollback.">
+  <meta name="twitter:image" content="https://drydock.varada.me/og.png">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "@id": "https://drydock.varada.me/docs/zero-downtime-deploys/#article",
+      "headline": "Zero-downtime deploys and automatic rollback",
+      "description": "How Drydock releases work: readiness-gated blue/green swaps through Caddy, a 30 second stability window, automatic rollback on crash or OOM, and manual rollback.",
+      "url": "https://drydock.varada.me/docs/zero-downtime-deploys/",
+      "datePublished": "2026-12-17",
+      "dateModified": "2026-12-17",
+      "inLanguage": "en",
+      "author": {
+        "@type": "Person",
+        "name": "Varadaraj Acharya",
+        "url": "https://varada.me"
+      },
+      "about": {
+        "@id": "https://drydock.varada.me/#software"
+      },
+      "isPartOf": {
+        "@id": "https://drydock.varada.me/#software"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Drydock",
+          "item": "https://drydock.varada.me/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Docs",
+          "item": "https://drydock.varada.me/docs/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Zero-downtime deploys and automatic rollback",
+          "item": "https://drydock.varada.me/docs/zero-downtime-deploys/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
+  <meta name="theme-color" content="#0D0E11">
+  <link rel="stylesheet" href="/assets/tailwind.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap"></noscript>
+  <style>
+    body { background-color: #0D0E11; color: #F4F4F5; font-family: 'Inter', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    ::selection { background: #FCD34D; color: #09090B; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <header class="max-w-5xl mx-auto px-6 py-6 flex items-center justify-between border-b border-zinc-800/80">
+    <a href="/" class="flex items-center gap-2.5 text-zinc-50 hover:opacity-90 transition-opacity">
+      <svg width="24" height="24" viewBox="0 0 120 120" fill="none" aria-hidden="true"><polygon points="75,14 96,26.1 54,50.4 33,38.3" fill="currentColor"/><polygon points="31.5,40.9 52.5,53 52.5,79.6 31.5,67.5" fill="currentColor"/><polygon points="55.5,53 97.5,28.7 97.5,41.3 55.5,65.6" fill="currentColor"/><polygon points="28.5,43.5 28.5,50.4 19,44.9 28.5,39.4" fill="currentColor"/><polygon points="17.5,47.5 28.5,53.9 28.5,71 55.5,86.6 55.5,69 65.5,74.8 65.5,105.5 17.5,77.8" fill="currentColor"/><polygon points="99,44.4 109.5,50.5 68.5,74.2 58,68.1" fill="currentColor"/><polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/></svg>
+      <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.2.2</span>
+    </a>
+    <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400" aria-label="Main">
+      <a href="/docs/install/" class="hover:text-zinc-100 transition-colors">Install</a>
+      <a href="/docs/" class="hover:text-zinc-100 transition-colors">Docs</a>
+      <a href="/compare/self-hosted-paas/" class="hover:text-zinc-100 transition-colors">Compare</a>
+      <a href="https://github.com/varadaraj772/drydock" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-100 transition-colors">GitHub</a>
+    </nav>
+  </header>
+  <main class="max-w-3xl mx-auto px-6 pt-12 pb-24">
+    <nav aria-label="Breadcrumb" class="text-xs text-zinc-500 mb-6"><a href="/" class="hover:text-zinc-200">Drydock</a> <span class="text-zinc-600">/</span> <a href="/docs/" class="hover:text-zinc-200">Docs</a> <span class="text-zinc-600">/</span> <span class="text-zinc-400">Zero-downtime deploys and automatic rollback</span></nav>
+    <h1 class="font-serif text-4xl sm:text-5xl text-zinc-50 leading-tight mb-4">Zero-downtime deploys and automatic rollback</h1>
+    <p class="text-lg text-zinc-400 leading-relaxed mb-8">Every Drydock release starts a new container beside the running one and only moves traffic when the new one is healthy. If it fails soon after, traffic goes back automatically.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">The release flow</h2><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>QUEUED -&gt; BUILDING/PULLING -&gt; STARTING_CANDIDATE -&gt; HEALTH_CHECKING
+       -&gt; SWITCHING_PROXY -&gt; DRAINING_OLD -&gt; ACTIVE
+                                  |
+                                  +--&gt; crash, OOM or restart loop -&gt; ROLLED_BACK</code></pre><p class="text-zinc-300 leading-relaxed mb-4">A hardened candidate container starts on a loopback ephemeral port. Drydock probes your health path until it passes, then swaps the Caddy upstream, drains the old container and marks the release active.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Readiness and stability defaults</h2><div class="overflow-x-auto mb-6"><table class="w-full text-sm border border-zinc-800 rounded-md"><thead class="bg-[#111215]"><tr><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Setting</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Default</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Daemon flag</th></tr></thead><tbody><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Candidate readiness timeout</td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">60s</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">--health-timeout</code></td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Candidate readiness interval</td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">1s</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">--health-interval</code></td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Post-switch stability window</td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">30s</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">--stability-window</code></td></tr></tbody></table></div><p class="text-zinc-300 leading-relaxed mb-4">The previous container keeps running during the stability window. A non-zero exit, restart loop, OOM kill or inspect failure rolls traffic back to the previous upstream and records structured failure diagnostics.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Failure diagnostics</h2><p class="text-zinc-300 leading-relaxed mb-4">A failed candidate records <code class="font-mono text-[0.85em] text-amber-200/90">failure_reason</code>, <code class="font-mono text-[0.85em] text-amber-200/90">failure_exit_code</code> and <code class="font-mono text-[0.85em] text-amber-200/90">failure_oom_killed</code> on the deployment. Common reasons include <code class="font-mono text-[0.85em] text-amber-200/90">health_probe</code>, <code class="font-mono text-[0.85em] text-amber-200/90">proxy_switch</code>, <code class="font-mono text-[0.85em] text-amber-200/90">exit_code</code>, <code class="font-mono text-[0.85em] text-amber-200/90">restart_loop</code>, <code class="font-mono text-[0.85em] text-amber-200/90">oom_killed</code>, <code class="font-mono text-[0.85em] text-amber-200/90">inspect_failed</code> and <code class="font-mono text-[0.85em] text-amber-200/90">stability_interrupted</code>.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Manual rollback</h2><p class="text-zinc-300 leading-relaxed mb-4">Redeploy the last healthy image through the same blue/green path:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock rollback my-app</code></pre><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Config-only reload</h2><p class="text-zinc-300 leading-relaxed mb-4"><code class="font-mono text-[0.85em] text-amber-200/90">drydock reload</code> performs a fast config-only release. It reuses the active or checkpointed local image without cloning Git, rebuilding or pulling. The new candidate still gets the latest encrypted environment variables, linked database credentials, ports and resource limits, then passes the same readiness gate, Caddy swap and stability monitor.</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock reload my-app</code></pre><p class="text-zinc-300 leading-relaxed mb-4">Projects without a local image fail early with a clear <code class="font-mono text-[0.85em] text-amber-200/90">no_local_image</code> error.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Resource limits</h2><p class="text-zinc-300 leading-relaxed mb-4">Per-project caps map to Docker: <code class="font-mono text-[0.85em] text-amber-200/90">memory_limit_mb</code>, <code class="font-mono text-[0.85em] text-amber-200/90">cpu_cores</code> and <code class="font-mono text-[0.85em] text-amber-200/90">pids_limit</code>. Build memory is capped separately by <code class="font-mono text-[0.85em] text-amber-200/90">build_memory_limit_mb</code>, defaulting to 768 MB through <code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_BUILD_MEMORY_MB</code>. Application containers use <code class="font-mono text-[0.85em] text-amber-200/90">json-file</code> logging with <code class="font-mono text-[0.85em] text-amber-200/90">max-size=10m</code> and <code class="font-mono text-[0.85em] text-amber-200/90">max-file=3</code> so a noisy app cannot fill the disk.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Keep reading</h2><ul class="list-disc pl-5 space-y-2 text-zinc-300"><li><a href="/docs/install/" class="text-amber-300 hover:underline">Install Drydock on a VPS</a></li><li><a href="/docs/security/" class="text-amber-300 hover:underline">Security model</a></li><li><a href="/docs/backups-and-restore/" class="text-amber-300 hover:underline">Backups, scheduled backups and restore</a></li></ul>
+  </main>
+  <footer class="max-w-5xl mx-auto px-6 py-10 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500">
+    <span>Drydock &middot; MIT License</span>
+    <div class="flex flex-wrap items-center gap-6">
+      <a href="/" class="hover:text-zinc-200 transition-colors">Home</a>
+      <a href="/docs/" class="hover:text-zinc-200 transition-colors">Docs</a>
+      <a href="https://github.com/varadaraj772/drydock" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">GitHub</a>
+      <a href="https://github.com/varadaraj772/drydock/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">Changelog</a>
+    </div>
+  </footer>
+  <script data-goatcounter="https://drydock-os.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>

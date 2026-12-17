@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Drydock Backups, Scheduled Backups and Restore</title>
+  <meta name="description" content="Back up and restore a Drydock server: online SQLite snapshots, encrypted secret bundles, scheduled backups with retention, and native database add-on dumps.">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <link rel="canonical" href="https://drydock.varada.me/docs/backups-and-restore/">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Drydock">
+  <meta property="og:title" content="Drydock Backups, Scheduled Backups and Restore">
+  <meta property="og:description" content="Back up and restore a Drydock server: online SQLite snapshots, encrypted secret bundles, scheduled backups with retention, and native database add-on dumps.">
+  <meta property="og:url" content="https://drydock.varada.me/docs/backups-and-restore/">
+  <meta property="og:image" content="https://drydock.varada.me/og.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Drydock Backups, Scheduled Backups and Restore">
+  <meta name="twitter:description" content="Back up and restore a Drydock server: online SQLite snapshots, encrypted secret bundles, scheduled backups with retention, and native database add-on dumps.">
+  <meta name="twitter:image" content="https://drydock.varada.me/og.png">
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "TechArticle",
+      "@id": "https://drydock.varada.me/docs/backups-and-restore/#article",
+      "headline": "Backups, scheduled backups and restore",
+      "description": "Back up and restore a Drydock server: online SQLite snapshots, encrypted secret bundles, scheduled backups with retention, and native database add-on dumps.",
+      "url": "https://drydock.varada.me/docs/backups-and-restore/",
+      "datePublished": "2026-12-17",
+      "dateModified": "2026-12-17",
+      "inLanguage": "en",
+      "author": {
+        "@type": "Person",
+        "name": "Varadaraj Acharya",
+        "url": "https://varada.me"
+      },
+      "about": {
+        "@id": "https://drydock.varada.me/#software"
+      },
+      "isPartOf": {
+        "@id": "https://drydock.varada.me/#software"
+      }
+    },
+    {
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        {
+          "@type": "ListItem",
+          "position": 1,
+          "name": "Drydock",
+          "item": "https://drydock.varada.me/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 2,
+          "name": "Docs",
+          "item": "https://drydock.varada.me/docs/"
+        },
+        {
+          "@type": "ListItem",
+          "position": 3,
+          "name": "Backups, scheduled backups and restore",
+          "item": "https://drydock.varada.me/docs/backups-and-restore/"
+        }
+      ]
+    }
+  ]
+}
+  </script>
+  <meta name="theme-color" content="#0D0E11">
+  <link rel="stylesheet" href="/assets/tailwind.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap"></noscript>
+  <style>
+    body { background-color: #0D0E11; color: #F4F4F5; font-family: 'Inter', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    ::selection { background: #FCD34D; color: #09090B; }
+  </style>
+</head>
+<body class="min-h-screen">
+  <header class="max-w-5xl mx-auto px-6 py-6 flex items-center justify-between border-b border-zinc-800/80">
+    <a href="/" class="flex items-center gap-2.5 text-zinc-50 hover:opacity-90 transition-opacity">
+      <svg width="24" height="24" viewBox="0 0 120 120" fill="none" aria-hidden="true"><polygon points="75,14 96,26.1 54,50.4 33,38.3" fill="currentColor"/><polygon points="31.5,40.9 52.5,53 52.5,79.6 31.5,67.5" fill="currentColor"/><polygon points="55.5,53 97.5,28.7 97.5,41.3 55.5,65.6" fill="currentColor"/><polygon points="28.5,43.5 28.5,50.4 19,44.9 28.5,39.4" fill="currentColor"/><polygon points="17.5,47.5 28.5,53.9 28.5,71 55.5,86.6 55.5,69 65.5,74.8 65.5,105.5 17.5,77.8" fill="currentColor"/><polygon points="99,44.4 109.5,50.5 68.5,74.2 58,68.1" fill="currentColor"/><polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/></svg>
+      <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.2.2</span>
+    </a>
+    <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400" aria-label="Main">
+      <a href="/docs/install/" class="hover:text-zinc-100 transition-colors">Install</a>
+      <a href="/docs/" class="hover:text-zinc-100 transition-colors">Docs</a>
+      <a href="/compare/self-hosted-paas/" class="hover:text-zinc-100 transition-colors">Compare</a>
+      <a href="https://github.com/varadaraj772/drydock" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-100 transition-colors">GitHub</a>
+    </nav>
+  </header>
+  <main class="max-w-3xl mx-auto px-6 pt-12 pb-24">
+    <nav aria-label="Breadcrumb" class="text-xs text-zinc-500 mb-6"><a href="/" class="hover:text-zinc-200">Drydock</a> <span class="text-zinc-600">/</span> <a href="/docs/" class="hover:text-zinc-200">Docs</a> <span class="text-zinc-600">/</span> <span class="text-zinc-400">Backups, scheduled backups and restore</span></nav>
+    <h1 class="font-serif text-4xl sm:text-5xl text-zinc-50 leading-tight mb-4">Backups, scheduled backups and restore</h1>
+    <p class="text-lg text-zinc-400 leading-relaxed mb-8">Drydock keeps its state in one SQLite database plus a master key, so backing it up is small and fast. This page covers manual snapshots, the encrypted bundle and the built-in scheduler.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Online SQLite snapshots</h2><p class="text-zinc-300 leading-relaxed mb-4">Snapshots use SQLite <code class="font-mono text-[0.85em] text-amber-200/90">VACUUM INTO</code>, are consistent while <code class="font-mono text-[0.85em] text-amber-200/90">drydockd</code> is serving traffic, and need no downtime:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock backup --out /var/lib/drydock/drydock-backup.db</code></pre><p class="text-zinc-300 leading-relaxed mb-4">To restore, stop the daemon first. Restore runs <code class="font-mono text-[0.85em] text-amber-200/90">PRAGMA integrity_check</code> and replaces the target database:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>sudo systemctl stop drydockd
+drydock restore --snapshot /var/lib/drydock/drydock-backup.db
+sudo systemctl start drydockd</code></pre><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Move to a new server</h2><p class="text-zinc-300 leading-relaxed mb-4">The TOML mirror holds non-secret topology. Use the encrypted bundle to carry environment values, instance secrets and GitHub App credentials:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
+drydock restore --in backup.toml --bundle backup.secrets.enc</code></pre><p class="text-zinc-300 leading-relaxed mb-4">The bundle is encrypted with the instance master key. Copy <code class="font-mono text-[0.85em] text-amber-200/90">/etc/drydock/master.key</code> together with the bundle. Both files are written with mode <code class="font-mono text-[0.85em] text-amber-200/90">0600</code>, and encrypted secrets cannot be recovered without the original master key.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Scheduled backups</h2><p class="text-zinc-300 leading-relaxed mb-4">The daemon includes a backup scheduler. It writes timestamped backup sets into <code class="font-mono text-[0.85em] text-amber-200/90">backup_dir</code> using <code class="font-mono text-[0.85em] text-amber-200/90">VACUUM INTO</code> plus an integrity check. When <code class="font-mono text-[0.85em] text-amber-200/90">backup_include_services</code> is on, running PostgreSQL, Redis and MongoDB add-ons get native dumps in the same set. Retention keeps the newest configured number of sets and prunes older Drydock backup files.</p><div class="overflow-x-auto mb-6"><table class="w-full text-sm border border-zinc-800 rounded-md"><thead class="bg-[#111215]"><tr><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Setting</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Default</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Environment variable</th></tr></thead><tbody><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">backup_enabled</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">false</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_BACKUP_ENABLED</code></td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">backup_interval</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">24h</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_BACKUP_INTERVAL</code></td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">backup_dir</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">&lt;data&gt;/backups</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_BACKUP_DIR</code></td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">backup_retention_count</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">7</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_BACKUP_RETENTION</code></td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">backup_include_services</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">true</code></td><td class="px-3 py-2 text-zinc-300 align-top"><code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_BACKUP_INCLUDE_SERVICES</code></td></tr></tbody></table></div><p class="text-zinc-300 leading-relaxed mb-4"><code class="font-mono text-[0.85em] text-amber-200/90">backup_interval</code> accepts <code class="font-mono text-[0.85em] text-amber-200/90">@hourly</code>, <code class="font-mono text-[0.85em] text-amber-200/90">@daily</code>, <code class="font-mono text-[0.85em] text-amber-200/90">@weekly</code> or a Go duration such as <code class="font-mono text-[0.85em] text-amber-200/90">6h</code>. Runs are recorded and reported by <code class="font-mono text-[0.85em] text-amber-200/90">drydock doctor</code> and the Settings page.</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock backup list
+drydock backup prune --keep 7</code></pre><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Database add-ons</h2><p class="text-zinc-300 leading-relaxed mb-4">Optional Postgres, Redis and MongoDB services have their own dump and restore commands:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock service backup primary --out primary.dump
+drydock service restore primary --in primary.dump</code></pre><p class="text-zinc-300 leading-relaxed mb-4">Persistent volumes are kept when a service is deleted unless you pass <code class="font-mono text-[0.85em] text-amber-200/90">--delete-volume</code> or <code class="font-mono text-[0.85em] text-amber-200/90">--force</code>. These add-ons are single-node containers with logical backups, not replicated database services.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Keep reading</h2><ul class="list-disc pl-5 space-y-2 text-zinc-300"><li><a href="/docs/install/" class="text-amber-300 hover:underline">Install Drydock on a VPS</a></li><li><a href="/docs/security/" class="text-amber-300 hover:underline">Security model</a></li><li><a href="/docs/compose-import/" class="text-amber-300 hover:underline">Import a Docker Compose file</a></li></ul>
+  </main>
+  <footer class="max-w-5xl mx-auto px-6 py-10 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500">
+    <span>Drydock &middot; MIT License</span>
+    <div class="flex flex-wrap items-center gap-6">
+      <a href="/" class="hover:text-zinc-200 transition-colors">Home</a>
+      <a href="/docs/" class="hover:text-zinc-200 transition-colors">Docs</a>
+      <a href="https://github.com/varadaraj772/drydock" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">GitHub</a>
+      <a href="https://github.com/varadaraj772/drydock/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">Changelog</a>
+    </div>
+  </footer>
+  <script data-goatcounter="https://drydock-os.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</body>
+</html>
