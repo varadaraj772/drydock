@@ -172,6 +172,14 @@ func NotificationURLSecretName(targetID string) string {
 // NotificationURLKind is the AES-GCM associated-data kind for webhook URLs.
 const NotificationURLKind = "notification_url"
 
+// Backup S3 secret names and AES-GCM associated-data kinds.
+const (
+	BackupS3AccessKeyName = "backup:s3:access_key"
+	BackupS3AccessKeyKind = "s3_access_key"
+	BackupS3SecretKeyName = "backup:s3:secret_key"
+	BackupS3SecretKeyKind = "s3_secret_key"
+)
+
 // PutInstanceSecret encrypts a named instance secret (GitHub PEM, tokens).
 func (m *Manager) PutInstanceSecret(ctx context.Context, name, kind string, value []byte) error {
 	if name == "" {
@@ -325,6 +333,24 @@ func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
 			return nil, fmt.Errorf("secrets: decrypt notification %s during refresh: %w", target.ID, err)
 		}
 		values = append(values, string(plain))
+	}
+	if backupCfg, err := m.store.GetBackupConfig(ctx); err == nil {
+		if len(backupCfg.S3AccessKeyEnc) > 0 {
+			plain, err := m.OpenInstance(BackupS3AccessKeyName, BackupS3AccessKeyKind, backupCfg.S3AccessKeyEnc)
+			if err != nil {
+				return nil, fmt.Errorf("secrets: decrypt backup s3 access key: %w", err)
+			}
+			values = append(values, string(plain))
+		}
+		if len(backupCfg.S3SecretKeyEnc) > 0 {
+			plain, err := m.OpenInstance(BackupS3SecretKeyName, BackupS3SecretKeyKind, backupCfg.S3SecretKeyEnc)
+			if err != nil {
+				return nil, fmt.Errorf("secrets: decrypt backup s3 secret key: %w", err)
+			}
+			values = append(values, string(plain))
+		}
+	} else if !errors.Is(err, db.ErrNotFound) {
+		return nil, fmt.Errorf("secrets: load backup config during refresh: %w", err)
 	}
 	if app, err := m.store.GetGitHubApp(ctx); err == nil {
 		pemValue, err := m.OpenInstance("github_app_pem", "pem", app.PEMEnc)

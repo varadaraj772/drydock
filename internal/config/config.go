@@ -30,6 +30,15 @@ type Config struct {
 	BackupDir             string
 	BackupRetention       int
 	BackupIncludeServices bool
+	S3Enabled             bool
+	S3Endpoint            string
+	S3Region              string
+	S3Bucket              string
+	S3Prefix              string
+	S3AccessKey           string
+	S3SecretKey           string
+	S3Retention           int
+	S3ForcePathStyle      bool
 	MetricsInterval       time.Duration
 }
 
@@ -55,6 +64,15 @@ func Load() Config {
 		BackupDir:             env("DRYDOCK_BACKUP_DIR", filepath.Join(dataDir, "backups")),
 		BackupRetention:       int(positiveIntEnv("DRYDOCK_BACKUP_RETENTION", 7)),
 		BackupIncludeServices: boolEnv("DRYDOCK_BACKUP_INCLUDE_SERVICES", true),
+		S3Enabled:             boolEnv("DRYDOCK_S3_ENABLED", false),
+		S3Endpoint:            env("DRYDOCK_S3_ENDPOINT", ""),
+		S3Region:              env("DRYDOCK_S3_REGION", "auto"),
+		S3Bucket:              env("DRYDOCK_S3_BUCKET", ""),
+		S3Prefix:              env("DRYDOCK_S3_PREFIX", "drydock/"),
+		S3AccessKey:           os.Getenv("DRYDOCK_S3_ACCESS_KEY"),
+		S3SecretKey:           os.Getenv("DRYDOCK_S3_SECRET_KEY"),
+		S3Retention:           int(positiveIntEnv("DRYDOCK_S3_RETENTION", 14)),
+		S3ForcePathStyle:      boolEnv("DRYDOCK_S3_FORCE_PATH_STYLE", false),
 		MetricsInterval:       durationEnv("DRYDOCK_METRICS_INTERVAL", 60*time.Second),
 	}
 	return c

@@ -33,6 +33,7 @@ const (
 	EventDeploySucceeded  = "deploy.succeeded"
 	EventDeployFailed     = "deploy.failed"
 	EventDeployRolledBack = "deploy.rolled_back"
+	EventBackupFailed     = "backup.failed"
 	EventTest             = "notification.test"
 )
 

@@ -19,10 +19,13 @@ import (
 	"github.com/varadaraj772/drydock/internal/buildinfo"
 	"github.com/varadaraj772/drydock/internal/caddy"
 	"github.com/varadaraj772/drydock/internal/config"
+	"log/slog"
+
 	"github.com/varadaraj772/drydock/internal/crypto"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/docker"
 	diag "github.com/varadaraj772/drydock/internal/doctor"
+	"github.com/varadaraj772/drydock/internal/prune"
 	"github.com/varadaraj772/drydock/internal/secrets"
 	"github.com/varadaraj772/drydock/internal/state"
 )
@@ -44,7 +47,8 @@ Commands:
   doctor     Check host, Docker, Caddy, key and SQLite diagnostics
   export     Write drydock.toml topology and optional encrypted secrets
   restore    Reconcile TOML or restore a SQLite snapshot
-  backup     Write, list or prune scheduled SQLite snapshots
+  backup     Write, list, prune, upload-test or pull scheduled SQLite snapshots
+  prune      Safely prune dangling Docker images and optional build cache
   reload     Reload config and secrets on the active local image
   rollback   Redeploy the last healthy image without rebuilding
   deploy-image  Deploy a prebuilt OCI image to a project
@@ -62,9 +66,15 @@ Export flags:
   --bundle PATH       Encrypted bundle destination (required with --with-secrets)
 
 Backup commands:
-  drydock backup --out PATH        Write an online SQLite snapshot
-  drydock backup list              List scheduled backup files
-  drydock backup prune --keep N    Keep the newest N timestamped backup sets
+  drydock backup --out PATH              Write an online SQLite snapshot
+  drydock backup list                    List scheduled backup files
+  drydock backup prune --keep N          Keep the newest N timestamped backup sets
+  drydock backup test-s3                 Test the configured S3 bucket connection
+  drydock backup pull KEY|latest [--out PATH]  Download a remote backup object
+
+Prune flags:
+  --dry-run             Report reclaimable Docker space without deleting anything
+  --include-build-cache Also prune unused BuildKit build cache
 
 Restore flags:
   --in PATH           TOML source, or - for stdin
@@ -105,6 +115,8 @@ func run(args []string) error {
 		return restoreCmd(cfg, rest)
 	case "backup":
 		return backupCmd(cfg, rest)
+	case "prune":
+		return pruneCmd(cfg, rest)
 	case "reload":
 		return reloadCmd(cfg, rest)
 	case "rollback":
@@ -279,6 +291,10 @@ func backupCmd(cfg config.Config, args []string) error {
 			return backupListCmd(cfg, args[1:])
 		case "prune":
 			return backupPruneCmd(cfg, args[1:])
+		case "test-s3":
+			return backupTestS3Cmd(cfg, args[1:])
+		case "pull":
+			return backupPullCmd(cfg, args[1:])
 		}
 	}
 	fs := flag.NewFlagSet("drydock backup", flag.ContinueOnError)
@@ -364,6 +380,156 @@ func backupPruneCmd(cfg config.Config, args []string) error {
 	}
 	fmt.Printf("pruned %d old backup files (kept %d newest sets)\n", removed, *keep)
 	return nil
+}
+
+func backupTestS3Cmd(cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("drydock backup test-s3", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
+	fs.StringVar(&cfg.MasterKeyPath, "master-key", cfg.MasterKeyPath, "AES master key path")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	ctx := context.Background()
+	database, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	cipher, err := loadCipher(cfg.MasterKeyPath)
+	if err != nil {
+		return err
+	}
+	secretManager := secrets.New(database, cipher)
+	manager := backup.New(database, nil, cfg, nil)
+	manager.SetSecrets(secretManager)
+	result, err := manager.TestS3(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("S3 connection OK: endpoint=%s bucket=%s prefix=%s region=%s addressing=%s\n",
+		result.Endpoint, result.Bucket, result.Prefix, result.Region, result.Addressing)
+	return nil
+}
+
+func backupPullCmd(cfg config.Config, args []string) error {
+	remote := ""
+	outPath := ""
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		value := func(name string) (string, error) {
+			if strings.HasPrefix(arg, name+"=") {
+				return strings.TrimPrefix(arg, name+"="), nil
+			}
+			if i+1 >= len(args) {
+				return "", fmt.Errorf("%s requires a value", name)
+			}
+			i++
+			return args[i], nil
+		}
+		switch {
+		case arg == "--help" || arg == "-h":
+			return nil
+		case arg == "--out" || strings.HasPrefix(arg, "--out="):
+			v, err := value("--out")
+			if err != nil {
+				return err
+			}
+			outPath = v
+		case arg == "--db" || strings.HasPrefix(arg, "--db="):
+			v, err := value("--db")
+			if err != nil {
+				return err
+			}
+			cfg.DBPath = v
+		case arg == "--data-dir" || strings.HasPrefix(arg, "--data-dir="):
+			v, err := value("--data-dir")
+			if err != nil {
+				return err
+			}
+			cfg.DataDir = v
+		case arg == "--master-key" || strings.HasPrefix(arg, "--master-key="):
+			v, err := value("--master-key")
+			if err != nil {
+				return err
+			}
+			cfg.MasterKeyPath = v
+		case strings.HasPrefix(arg, "-"):
+			return fmt.Errorf("unknown flag %s", arg)
+		default:
+			if remote != "" {
+				return errors.New("backup pull accepts one remote key or latest")
+			}
+			remote = arg
+		}
+	}
+	if remote == "" {
+		remote = "latest"
+	}
+	ctx := context.Background()
+	database, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	cipher, err := loadCipher(cfg.MasterKeyPath)
+	if err != nil {
+		return err
+	}
+	secretManager := secrets.New(database, cipher)
+	manager := backup.New(database, nil, cfg, nil)
+	manager.SetSecrets(secretManager)
+	result, err := manager.Pull(ctx, remote, outPath)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("pulled %s to %s (%d bytes)\n", result.Key, result.OutPath, result.Bytes)
+	return nil
+}
+
+func pruneCmd(cfg config.Config, args []string) error {
+	fs := flag.NewFlagSet("drydock prune", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	dryRun := fs.Bool("dry-run", false, "report reclaimable Docker bytes without deleting anything")
+	includeCache := fs.Bool("include-build-cache", false, "also prune unused BuildKit build cache")
+	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("prune does not accept positional arguments")
+	}
+	ctx := context.Background()
+	database, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	dockerClient, err := docker.New()
+	if err != nil {
+		return err
+	}
+	defer dockerClient.Close()
+	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	report, err := prune.Run(ctx, database, prune.NewDockerRuntime(dockerClient), prune.Options{
+		DryRun: *dryRun, IncludeBuildCache: *includeCache, Logger: logger,
+	})
+	if *dryRun {
+		fmt.Printf("prune dry run: dangling_images=%d reclaimable_bytes=%d protected_images=%d (no changes made)\n",
+			report.DanglingImages, report.ReclaimableBytes, report.ProtectedImages)
+	} else {
+		fmt.Printf("prune complete: images_removed=%d reclaimed_bytes=%d protected_images=%d\n",
+			report.ImagesRemoved, report.ReclaimedBytes, report.ProtectedImages)
+	}
+	return err
 }
 
 func restoreCmd(cfg config.Config, args []string) error {

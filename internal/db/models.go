@@ -68,29 +68,41 @@ type AppServiceLink struct {
 // BackupConfig is the persisted scheduled backup configuration and last run
 // status. There is at most one row.
 type BackupConfig struct {
-	Enabled         bool
-	Interval        string
-	Dir             string
-	RetentionCount  int
-	IncludeServices bool
-	LastRunAt       time.Time
-	LastStatus      string
-	LastError       string
-	UpdatedAt       time.Time
+	Enabled          bool
+	Interval         string
+	Dir              string
+	RetentionCount   int
+	IncludeServices  bool
+	S3Enabled        bool
+	S3Endpoint       string
+	S3Region         string
+	S3Bucket         string
+	S3Prefix         string
+	S3AccessKeyEnc   []byte
+	S3SecretKeyEnc   []byte
+	S3RetentionCount int
+	S3ForcePathStyle bool
+	LastRunAt        time.Time
+	LastStatus       string
+	LastError        string
+	UpdatedAt        time.Time
 }
 
 // BackupRun records one scheduled-format backup execution.
 type BackupRun struct {
-	ID           string
-	StartedAt    time.Time
-	FinishedAt   time.Time
-	Status       string
-	SnapshotPath string
-	SnapshotSize int64
-	ServiceFiles int
-	Pruned       int
-	Error        string
-	CreatedAt    time.Time
+	ID           string    `json:"id"`
+	StartedAt    time.Time `json:"started_at"`
+	FinishedAt   time.Time `json:"finished_at"`
+	Status       string    `json:"status"`
+	SnapshotPath string    `json:"snapshot_path,omitempty"`
+	SnapshotSize int64     `json:"snapshot_size"`
+	ServiceFiles int       `json:"service_files"`
+	Pruned       int       `json:"pruned"`
+	Error        string    `json:"error,omitempty"`
+	UploadStatus string    `json:"upload_status,omitempty"`
+	UploadError  string    `json:"upload_error,omitempty"`
+	RemoteKey    string    `json:"remote_key,omitempty"`
+	CreatedAt    time.Time `json:"created_at,omitempty"`
 }
 
 // MetricSample is one lightweight container sample or lifecycle event.

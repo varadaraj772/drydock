@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,6 +19,8 @@ import (
 	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/notify"
+	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
 const (
@@ -57,25 +61,51 @@ type Result struct {
 	Pruned       int          `json:"pruned"`
 }
 
-// ScheduleInput is an API/CLI schedule update.
+// MaskedSecret is returned by API DTOs instead of decrypted credentials. A
+// PUT containing this placeholder leaves the existing encrypted secret intact.
+const MaskedSecret = "********"
+
+// ScheduleInput is an API/CLI schedule update. Nil S3 credential pointers, and
+// empty credential strings, preserve the existing encrypted values.
 type ScheduleInput struct {
-	Enabled         *bool
-	Interval        *string
-	Dir             *string
-	RetentionCount  *int
-	IncludeServices *bool
+	Enabled          *bool
+	Interval         *string
+	Dir              *string
+	RetentionCount   *int
+	IncludeServices  *bool
+	S3Enabled        *bool
+	S3Endpoint       *string
+	S3Region         *string
+	S3Bucket         *string
+	S3Prefix         *string
+	S3RetentionCount *int
+	S3ForcePathStyle *bool
+	S3AccessKey      *string
+	S3SecretKey      *string
+}
+
+// EventNotifier is the non-blocking notification surface used for upload
+// failures. It matches *notify.Manager.
+type EventNotifier interface {
+	Enqueue(notify.Event)
 }
 
 // Manager owns scheduled backups and retention.
 type Manager struct {
-	DB       *db.DB
-	Services ServiceProvider
-	Defaults db.BackupConfig
-	Logger   *slog.Logger
-	Now      func() time.Time
-	Tick     time.Duration
-	runMu    sync.Mutex
-	wg       sync.WaitGroup
+	DB         *db.DB
+	Services   ServiceProvider
+	Secrets    *secrets.Manager
+	Notifier   EventNotifier
+	HTTPClient *http.Client
+	Defaults   db.BackupConfig
+	Logger     *slog.Logger
+	Now        func() time.Time
+	Tick       time.Duration
+
+	defaultS3AccessKey string
+	defaultS3SecretKey string
+	runMu              sync.Mutex
+	wg                 sync.WaitGroup
 }
 
 // New builds a backup manager seeded from daemon configuration.
@@ -98,15 +128,43 @@ func New(database *db.DB, services ServiceProvider, cfg config.Config, logger *s
 	if retention <= 0 {
 		retention = DefaultRetention
 	}
+	region := strings.TrimSpace(cfg.S3Region)
+	if region == "" {
+		region = db.DefaultS3Region
+	}
+	prefix := strings.TrimSpace(cfg.S3Prefix)
+	if prefix == "" {
+		prefix = db.DefaultS3Prefix
+	}
+	s3Retention := cfg.S3Retention
+	if s3Retention <= 0 {
+		s3Retention = db.DefaultS3RetentionCount
+	}
 	return &Manager{
 		DB: database, Services: services, Logger: logger,
 		Defaults: db.BackupConfig{
 			Enabled: cfg.BackupEnabled, Interval: interval, Dir: dir,
 			RetentionCount: retention, IncludeServices: cfg.BackupIncludeServices,
+			S3Enabled: cfg.S3Enabled, S3Endpoint: strings.TrimSpace(cfg.S3Endpoint),
+			S3Region: region, S3Bucket: strings.TrimSpace(cfg.S3Bucket),
+			S3Prefix: prefix, S3RetentionCount: s3Retention,
+			S3ForcePathStyle: cfg.S3ForcePathStyle,
 		},
-		Now:  func() time.Time { return time.Now().UTC() },
-		Tick: DefaultTick,
+		defaultS3AccessKey: strings.TrimSpace(cfg.S3AccessKey),
+		defaultS3SecretKey: cfg.S3SecretKey,
+		Now:                func() time.Time { return time.Now().UTC() },
+		Tick:               DefaultTick,
 	}
+}
+
+// SetSecrets wires the encryption manager used for S3 credentials. It should
+// be called before EnsureConfig so environment-provided credentials can be
+// sealed into the database on first daemon start.
+func (m *Manager) SetSecrets(manager *secrets.Manager) {
+	if m == nil {
+		return
+	}
+	m.Secrets = manager
 }
 
 // ParseInterval accepts @hourly, @daily, @weekly or a Go duration.
@@ -151,7 +209,22 @@ func (m *Manager) EnsureConfig(ctx context.Context) (*db.BackupConfig, error) {
 		if seed.RetentionCount <= 0 {
 			seed.RetentionCount = DefaultRetention
 		}
+		if seed.S3Region == "" {
+			seed.S3Region = db.DefaultS3Region
+		}
+		if seed.S3Prefix == "" {
+			seed.S3Prefix = db.DefaultS3Prefix
+		}
+		if seed.S3RetentionCount <= 0 {
+			seed.S3RetentionCount = db.DefaultS3RetentionCount
+		}
+		if err := m.applyDefaultS3Secrets(&seed); err != nil {
+			return nil, err
+		}
 		if err := m.DB.SaveBackupConfig(ctx, &seed); err != nil {
+			return nil, err
+		}
+		if err := m.refreshSecrets(ctx); err != nil {
 			return nil, err
 		}
 		return &seed, nil
@@ -172,12 +245,59 @@ func (m *Manager) EnsureConfig(ctx context.Context) (*db.BackupConfig, error) {
 		cfg.RetentionCount = DefaultRetention
 		changed = true
 	}
+	if strings.TrimSpace(cfg.S3Region) == "" {
+		cfg.S3Region = db.DefaultS3Region
+		changed = true
+	}
+	if strings.TrimSpace(cfg.S3Prefix) == "" {
+		cfg.S3Prefix = db.DefaultS3Prefix
+		changed = true
+	}
+	if cfg.S3RetentionCount <= 0 {
+		cfg.S3RetentionCount = db.DefaultS3RetentionCount
+		changed = true
+	}
 	if changed {
 		if err := m.DB.SaveBackupConfig(ctx, cfg); err != nil {
 			return nil, err
 		}
 	}
 	return cfg, nil
+}
+
+func (m *Manager) applyDefaultS3Secrets(cfg *db.BackupConfig) error {
+	if cfg == nil || m.Secrets == nil {
+		return nil
+	}
+	if len(cfg.S3AccessKeyEnc) == 0 && m.defaultS3AccessKey != "" {
+		sealed, err := m.Secrets.SealInstance(
+			secrets.BackupS3AccessKeyName, secrets.BackupS3AccessKeyKind, []byte(m.defaultS3AccessKey),
+		)
+		if err != nil {
+			return fmt.Errorf("backup: seal s3 access key: %w", err)
+		}
+		cfg.S3AccessKeyEnc = sealed
+	}
+	if len(cfg.S3SecretKeyEnc) == 0 && m.defaultS3SecretKey != "" {
+		sealed, err := m.Secrets.SealInstance(
+			secrets.BackupS3SecretKeyName, secrets.BackupS3SecretKeyKind, []byte(m.defaultS3SecretKey),
+		)
+		if err != nil {
+			return fmt.Errorf("backup: seal s3 secret key: %w", err)
+		}
+		cfg.S3SecretKeyEnc = sealed
+	}
+	return nil
+}
+
+func (m *Manager) refreshSecrets(ctx context.Context) error {
+	if m.Secrets == nil {
+		return nil
+	}
+	if err := m.Secrets.Refresh(ctx); err != nil {
+		return fmt.Errorf("backup: refresh secret redaction: %w", err)
+	}
+	return nil
 }
 
 // Config returns the effective backup configuration.
@@ -218,6 +338,57 @@ func (m *Manager) UpdateSchedule(ctx context.Context, in ScheduleInput) (*db.Bac
 	if in.IncludeServices != nil {
 		cfg.IncludeServices = *in.IncludeServices
 	}
+	if in.S3Enabled != nil {
+		cfg.S3Enabled = *in.S3Enabled
+	}
+	if in.S3Endpoint != nil {
+		cfg.S3Endpoint = strings.TrimSpace(*in.S3Endpoint)
+	}
+	if in.S3Region != nil {
+		value := strings.TrimSpace(*in.S3Region)
+		if value == "" {
+			value = db.DefaultS3Region
+		}
+		cfg.S3Region = value
+	}
+	if in.S3Bucket != nil {
+		cfg.S3Bucket = strings.TrimSpace(*in.S3Bucket)
+	}
+	if in.S3Prefix != nil {
+		value := strings.TrimSpace(*in.S3Prefix)
+		if value == "" {
+			value = db.DefaultS3Prefix
+		}
+		cfg.S3Prefix = value
+	}
+	if in.S3RetentionCount != nil {
+		value := *in.S3RetentionCount
+		if value < 1 || value > 365 {
+			return nil, errors.New("backup: s3_retention_count must be between 1 and 365")
+		}
+		cfg.S3RetentionCount = value
+	}
+	if in.S3ForcePathStyle != nil {
+		cfg.S3ForcePathStyle = *in.S3ForcePathStyle
+	}
+	if in.S3AccessKey != nil {
+		value := strings.TrimSpace(*in.S3AccessKey)
+		if value != "" && value != MaskedSecret {
+			if err := m.sealS3Credential(cfg, secrets.BackupS3AccessKeyName,
+				secrets.BackupS3AccessKeyKind, value); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if in.S3SecretKey != nil {
+		value := strings.TrimSpace(*in.S3SecretKey)
+		if value != "" && value != MaskedSecret {
+			if err := m.sealS3Credential(cfg, secrets.BackupS3SecretKeyName,
+				secrets.BackupS3SecretKeyKind, value); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if _, err := ParseInterval(cfg.Interval); err != nil {
 		return nil, err
 	}
@@ -227,10 +398,44 @@ func (m *Manager) UpdateSchedule(ctx context.Context, in ScheduleInput) (*db.Bac
 	if cfg.RetentionCount < 1 || cfg.RetentionCount > 365 {
 		return nil, errors.New("backup: retention_count must be between 1 and 365")
 	}
+	if strings.TrimSpace(cfg.S3Region) == "" {
+		cfg.S3Region = db.DefaultS3Region
+	}
+	if strings.TrimSpace(cfg.S3Prefix) == "" {
+		cfg.S3Prefix = db.DefaultS3Prefix
+	}
+	if cfg.S3RetentionCount < 1 || cfg.S3RetentionCount > 365 {
+		return nil, errors.New("backup: s3_retention_count must be between 1 and 365")
+	}
+	if strings.TrimSpace(cfg.S3Endpoint) != "" {
+		parsed, err := url.Parse(cfg.S3Endpoint)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, errors.New("backup: s3_endpoint must be an http or https URL")
+		}
+	}
 	if err := m.DB.SaveBackupConfig(ctx, cfg); err != nil {
 		return nil, err
 	}
+	if err := m.refreshSecrets(ctx); err != nil {
+		return nil, err
+	}
 	return cfg, nil
+}
+
+func (m *Manager) sealS3Credential(cfg *db.BackupConfig, name, kind, value string) error {
+	if m.Secrets == nil {
+		return errors.New("backup: secrets manager is required to store S3 credentials")
+	}
+	sealed, err := m.Secrets.SealInstance(name, kind, []byte(value))
+	if err != nil {
+		return fmt.Errorf("backup: seal s3 credential: %w", err)
+	}
+	if name == secrets.BackupS3AccessKeyName {
+		cfg.S3AccessKeyEnc = sealed
+	} else {
+		cfg.S3SecretKeyEnc = sealed
+	}
+	return nil
 }
 
 // Start runs the lightweight backup scheduler until ctx is canceled.
@@ -316,15 +521,16 @@ func (m *Manager) RunScheduled(ctx context.Context) (*Result, error) {
 	snapshotPath := filepath.Join(cfg.Dir, snapshotName)
 	size, err := db.Backup(ctx, m.DB.Path(), snapshotPath)
 	if err != nil {
-		return m.finishRun(ctx, cfg, started, "", 0, 0, 0, err)
+		return m.finishRun(ctx, cfg, started, "", 0, 0, 0, err, "skipped", "", "")
 	}
 	if err := db.ValidateBackup(ctx, snapshotPath); err != nil {
 		_ = os.Remove(snapshotPath)
-		return m.finishRun(ctx, cfg, started, "", 0, 0, 0, fmt.Errorf("backup: integrity check: %w", err))
+		return m.finishRun(ctx, cfg, started, "", 0, 0, 0, fmt.Errorf("backup: integrity check: %w", err), "skipped", "", "")
 	}
 
 	var errs []error
 	serviceFiles := 0
+	var servicePaths []string
 	if cfg.IncludeServices && m.Services != nil {
 		services, listErr := m.Services.List(ctx)
 		if listErr != nil {
@@ -341,6 +547,7 @@ func (m *Manager) RunScheduled(ctx context.Context) (*Result, error) {
 					continue
 				}
 				serviceFiles++
+				servicePaths = append(servicePaths, path)
 			}
 		}
 	}
@@ -348,10 +555,23 @@ func (m *Manager) RunScheduled(ctx context.Context) (*Result, error) {
 	if pruneErr != nil {
 		errs = append(errs, pruneErr)
 	}
-	return m.finishRun(ctx, cfg, started, snapshotPath, size, serviceFiles, pruned, errors.Join(errs...))
+	uploadStatus := "skipped"
+	uploadError := ""
+	remoteKey := ""
+	if cfg.S3Enabled {
+		uploadStatus, remoteKey, uploadError = m.uploadRun(ctx, cfg, snapshotPath, servicePaths)
+		if uploadError != "" {
+			m.Logger.Error("backup upload failed", "snapshot", snapshotPath, "err", uploadError)
+			m.notifyUploadFailure(snapshotPath, uploadError)
+		} else {
+			m.Logger.Info("backup uploaded to S3", "snapshot", snapshotPath, "remote_key", remoteKey)
+		}
+	}
+	return m.finishRun(ctx, cfg, started, snapshotPath, size, serviceFiles, pruned,
+		errors.Join(errs...), uploadStatus, uploadError, remoteKey)
 }
 
-func (m *Manager) finishRun(ctx context.Context, cfg *db.BackupConfig, started time.Time, snapshotPath string, size int64, serviceFiles, pruned int, runErr error) (*Result, error) {
+func (m *Manager) finishRun(ctx context.Context, cfg *db.BackupConfig, started time.Time, snapshotPath string, size int64, serviceFiles, pruned int, runErr error, uploadStatus, uploadError, remoteKey string) (*Result, error) {
 	finished := m.now()
 	status := "success"
 	errMsg := ""
@@ -365,6 +585,7 @@ func (m *Manager) finishRun(ctx context.Context, cfg *db.BackupConfig, started t
 		StartedAt: started, FinishedAt: finished, Status: status,
 		SnapshotPath: snapshotPath, SnapshotSize: size,
 		ServiceFiles: serviceFiles, Pruned: pruned, Error: errMsg,
+		UploadStatus: uploadStatus, UploadError: uploadError, RemoteKey: remoteKey,
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -379,6 +600,25 @@ func (m *Manager) finishRun(ctx context.Context, cfg *db.BackupConfig, started t
 		ServiceFiles: serviceFiles, Pruned: pruned,
 	}
 	return result, returned
+}
+
+func (m *Manager) notifyUploadFailure(snapshotPath, message string) {
+	if m.Notifier == nil {
+		return
+	}
+	backupID := snapshotPath
+	if backupID == "" {
+		backupID = "backup"
+	}
+	m.Notifier.Enqueue(notify.Event{
+		Name:      notify.EventBackupFailed,
+		Timestamp: m.now(),
+		Project:   notify.Project{ID: "backup", Name: "Drydock", Slug: "backup"},
+		Deployment: notify.Deployment{
+			ID: backupID, Status: "FAILED",
+		},
+		Diagnostics: &notify.Diagnostics{Stage: "s3 upload", Error: message},
+	})
 }
 
 // Prune keeps the newest keep backup sets in the configured directory and

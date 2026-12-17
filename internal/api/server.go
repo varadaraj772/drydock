@@ -105,6 +105,14 @@ func New(opts Options) (*Server, error) {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = &http.Client{Timeout: 25 * time.Second}
 	}
+	if opts.Backups != nil {
+		if opts.Backups.Secrets == nil {
+			opts.Backups.SetSecrets(opts.Secrets)
+		}
+		if opts.Backups.Notifier == nil && opts.Notifier != nil {
+			opts.Backups.Notifier = opts.Notifier
+		}
+	}
 	s := &Server{
 		db:         opts.DB,
 		secrets:    opts.Secrets,
@@ -186,6 +194,7 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /api/system/info", s.protect(s.handleSystemInfo))
 	mux.Handle("GET /api/system/doctor", s.admin(s.handleSystemDoctor))
+	mux.Handle("POST /api/system/prune", s.admin(s.handleSystemPrune))
 	mux.Handle("GET /api/services", s.admin(s.handleListServices))
 	mux.Handle("POST /api/services", s.admin(s.handleCreateService))
 	mux.Handle("GET /api/services/{id}", s.admin(s.handleGetService))
@@ -210,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/backups/config", s.admin(s.handleGetBackupConfig))
 	mux.Handle("PUT /api/backups/config", s.admin(s.handleUpdateBackupConfig))
 	mux.Handle("POST /api/backups/run", s.admin(s.handleRunBackup))
+	mux.Handle("POST /api/backups/test-s3", s.admin(s.handleTestS3))
 	mux.Handle("GET /api/domains/check", s.admin(s.handleDomainCheck))
 	mux.Handle("POST /api/compose/preview", s.admin(s.handleComposePreview))
 	mux.Handle("POST /api/compose/apply", s.admin(s.handleComposeApply))

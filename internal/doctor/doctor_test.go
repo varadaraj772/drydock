@@ -2,14 +2,18 @@ package doctor
 
 import (
 	"context"
+	"errors"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/docker"
 )
 
 type fakeDocker struct {
@@ -20,6 +24,16 @@ type fakeDocker struct {
 func (f fakeDocker) Ping(context.Context) error { return f.pingErr }
 func (f fakeDocker) ServerVersion(context.Context) (string, string, error) {
 	return "1.45", f.version, nil
+}
+
+type spaceDocker struct {
+	fakeDocker
+	report docker.DiskUsageReport
+	err    error
+}
+
+func (f spaceDocker) DiskUsageReport(context.Context) (docker.DiskUsageReport, error) {
+	return f.report, f.err
 }
 
 type fakeCaddy struct{ err error }
@@ -108,6 +122,125 @@ func TestBackupCheck(t *testing.T) {
 	check = backupCheck(db.Health{BackupConfigured: true, BackupEnabled: true})
 	if check.Status != StatusWarn {
 		t.Fatalf("never-run backup check = %+v", check)
+	}
+}
+
+func TestBackupUploadCheck(t *testing.T) {
+	check := backupUploadCheck(db.Health{})
+	if check.Status != StatusInfo || check.ID != "backup.s3" {
+		t.Fatalf("disabled upload check = %+v", check)
+	}
+	check = backupUploadCheck(db.Health{BackupConfigured: true, BackupS3Enabled: true})
+	if check.Status != StatusWarn || !strings.Contains(check.Message, "no S3 upload") {
+		t.Fatalf("never-uploaded check = %+v", check)
+	}
+	check = backupUploadCheck(db.Health{
+		BackupConfigured: true, BackupS3Enabled: true,
+		BackupUploadStatus: "failed", BackupUploadError: "access denied",
+	})
+	if check.Status != StatusWarn || !strings.Contains(check.Message, "access denied") {
+		t.Fatalf("failed upload check = %+v", check)
+	}
+	check = backupUploadCheck(db.Health{
+		BackupConfigured: true, BackupS3Enabled: true,
+		BackupUploadStatus: "success", BackupRemoteKey: "drydock/latest.db",
+	})
+	if check.Status != StatusOK || !strings.Contains(check.Message, "drydock/latest.db") {
+		t.Fatalf("successful upload check = %+v", check)
+	}
+}
+
+func TestRunSurfacesBackupUploadFailure(t *testing.T) {
+	opts := doctorFixture(t)
+	database, err := db.Open(context.Background(), db.Options{Path: opts.Config.DBPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := database.SaveBackupConfig(ctx, &db.BackupConfig{
+		Enabled: true, Interval: "24h", Dir: filepath.Join(opts.Config.DataDir, "backups"),
+		RetentionCount: 7, IncludeServices: true, S3Enabled: true,
+		S3Endpoint: "https://s3.example.com", S3Region: "us-east-1",
+		S3Bucket: "backups", S3Prefix: "drydock/", S3RetentionCount: 14,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateBackupRun(ctx, &db.BackupRun{
+		StartedAt: time.Now().UTC(), FinishedAt: time.Now().UTC(),
+		Status: "success", SnapshotPath: "/tmp/snapshot.db",
+		UploadStatus: "failed", UploadError: "S3 access denied",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	report := Run(ctx, opts)
+	found := false
+	for _, check := range report.Checks {
+		if check.ID == "backup.s3" {
+			found = true
+			if check.Status != StatusWarn || !strings.Contains(check.Message, "S3 access denied") {
+				t.Fatalf("doctor backup upload check = %+v", check)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("backup.s3 check missing from doctor report")
+	}
+}
+
+func TestDockerDiskUsageCheckWarnings(t *testing.T) {
+	opts := doctorFixture(t)
+	opts.Docker = spaceDocker{
+		fakeDocker: fakeDocker{version: "27.0"},
+		report: docker.DiskUsageReport{
+			TotalImageBytes: 10 << 30, ReclaimableBytes: 100 << 20, DanglingImages: 2, Volumes: 1,
+		},
+	}
+	opts.MinFreeDiskBytes = 1
+	opts.ReclaimableCapBytes = 1 << 30
+	report := Run(context.Background(), opts)
+	found := false
+	for _, check := range report.Checks {
+		if check.ID == "disk.docker" {
+			found = true
+			if check.Status != StatusOK || !strings.Contains(check.Message, "100.0 MB") {
+				t.Fatalf("healthy Docker disk check = %+v", check)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("disk.docker check missing")
+	}
+
+	opts.MinFreeDiskBytes = math.MaxUint64
+	report = Run(context.Background(), opts)
+	for _, check := range report.Checks {
+		if check.ID == "disk.docker" {
+			if check.Status != StatusWarn || !strings.Contains(check.Message, "below") {
+				t.Fatalf("below free-disk threshold check = %+v", check)
+			}
+		}
+	}
+
+	opts.MinFreeDiskBytes = 1
+	opts.ReclaimableCapBytes = 10
+	report = Run(context.Background(), opts)
+	for _, check := range report.Checks {
+		if check.ID == "disk.docker" {
+			if check.Status != StatusWarn || !strings.Contains(check.Message, "reclaimable above") {
+				t.Fatalf("reclaimable cap check = %+v", check)
+			}
+		}
+	}
+
+	opts.Docker = spaceDocker{fakeDocker: fakeDocker{version: "27"}, err: errors.New("docker df failed")}
+	report = Run(context.Background(), opts)
+	for _, check := range report.Checks {
+		if check.ID == "disk.docker" && (check.Status != StatusWarn || !strings.Contains(check.Message, "docker df failed")) {
+			t.Fatalf("docker df error check = %+v", check)
+		}
 	}
 }
 

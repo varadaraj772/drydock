@@ -15,11 +15,15 @@ type Health struct {
 	SchemaVersion int
 	Integrity     string
 
-	BackupConfigured bool
-	BackupEnabled    bool
-	BackupLastRunAt  string
-	BackupLastStatus string
-	BackupLastError  string
+	BackupConfigured   bool
+	BackupEnabled      bool
+	BackupS3Enabled    bool
+	BackupLastRunAt    string
+	BackupLastStatus   string
+	BackupLastError    string
+	BackupUploadStatus string
+	BackupUploadError  string
+	BackupRemoteKey    string
 }
 
 // Inspect opens a database read-only and reports WAL mode, schema version and
@@ -67,16 +71,23 @@ func Inspect(ctx context.Context, path string) (Health, error) {
 		return health, errors.New("db: integrity check returned no result")
 	}
 	health.Integrity = strings.Join(results, "; ")
-	var enabled int
-	err = conn.QueryRowContext(ctx, `SELECT enabled, last_run_at, last_status, last_error
+	var enabled, s3Enabled int
+	err = conn.QueryRowContext(ctx, `SELECT enabled, s3_enabled, last_run_at, last_status, last_error
 		FROM backup_config WHERE id = 1`).
-		Scan(&enabled, &health.BackupLastRunAt, &health.BackupLastStatus, &health.BackupLastError)
+		Scan(&enabled, &s3Enabled, &health.BackupLastRunAt, &health.BackupLastStatus, &health.BackupLastError)
 	if err == nil {
 		health.BackupConfigured = true
 		health.BackupEnabled = enabled != 0
+		health.BackupS3Enabled = s3Enabled != 0
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		// Older schemas or a missing backup table are not inspection failures.
 		health.BackupConfigured = false
+	}
+	if err := conn.QueryRowContext(ctx, `SELECT upload_status, upload_error, remote_key
+		FROM backup_runs ORDER BY started_at DESC LIMIT 1`).
+		Scan(&health.BackupUploadStatus, &health.BackupUploadError, &health.BackupRemoteKey); err != nil &&
+		!errors.Is(err, sql.ErrNoRows) {
+		// Missing upload columns or tables do not break read-only inspection.
 	}
 	return health, nil
 }

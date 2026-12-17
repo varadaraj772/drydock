@@ -199,6 +199,17 @@ export interface BackupConfig {
   backup_dir: string;
   backup_retention_count: number;
   backup_include_services: boolean;
+  s3_enabled: boolean;
+  s3_endpoint: string;
+  s3_region: string;
+  s3_bucket: string;
+  s3_prefix: string;
+  s3_access_key?: string;
+  s3_secret_key?: string;
+  s3_access_key_configured: boolean;
+  s3_secret_key_configured: boolean;
+  s3_retention_count: number;
+  s3_force_path_style: boolean;
   last_run_at?: string;
   last_status?: string;
   last_error?: string;
@@ -215,6 +226,33 @@ export interface BackupRun {
   service_files: number;
   pruned: number;
   error?: string;
+  upload_status?: string;
+  upload_error?: string;
+  remote_key?: string;
+}
+
+export interface PruneReport {
+  dry_run: boolean;
+  include_build_cache: boolean;
+  protected_images: number;
+  dangling_images: number;
+  images_removed: number;
+  images_reclaimable: number;
+  reclaimable_bytes: number;
+  reclaimed_bytes: number;
+  build_cache_reclaimable_bytes: number;
+  build_cache_reclaimed_bytes: number;
+  errors?: string[] | null;
+}
+
+export interface S3TestResult {
+  ok: boolean;
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  addressing: string;
+  force_path_style: boolean;
 }
 
 export interface BackupSnapshot {

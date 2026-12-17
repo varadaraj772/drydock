@@ -172,6 +172,7 @@ func run() error {
 	collector := gc.New(database, dockerClient, gc.Options{DataPath: cfg.DataDir, Retain: 3, Logger: logger})
 	serviceManager := addons.New(database, dockerClient, manager, logger)
 	backupManager := backup.New(database, serviceManager, cfg, logger)
+	backupManager.SetSecrets(manager)
 	if _, err := backupManager.EnsureConfig(ctx); err != nil {
 		return fmt.Errorf("backup config: %w", err)
 	}
@@ -182,6 +183,7 @@ func run() error {
 	registryManager := registry.New(database, manager)
 	notifier := notify.New(database, manager, nil, logger)
 	notifier.SetRootContext(ctx)
+	backupManager.Notifier = notifier
 	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{
 		HealthTimeout:   *healthWait,
 		HealthInterval:  *healthPoll,

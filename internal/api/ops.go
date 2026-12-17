@@ -58,27 +58,51 @@ func (s *Server) handleProjectMetrics(w http.ResponseWriter, r *http.Request) {
 }
 
 type backupConfigDTO struct {
-	Enabled         bool      `json:"backup_enabled"`
-	Interval        string    `json:"backup_interval"`
-	Dir             string    `json:"backup_dir"`
-	RetentionCount  int       `json:"backup_retention_count"`
-	IncludeServices bool      `json:"backup_include_services"`
-	LastRunAt       time.Time `json:"last_run_at,omitempty"`
-	LastStatus      string    `json:"last_status,omitempty"`
-	LastError       string    `json:"last_error,omitempty"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	Enabled               bool      `json:"backup_enabled"`
+	Interval              string    `json:"backup_interval"`
+	Dir                   string    `json:"backup_dir"`
+	RetentionCount        int       `json:"backup_retention_count"`
+	IncludeServices       bool      `json:"backup_include_services"`
+	S3Enabled             bool      `json:"s3_enabled"`
+	S3Endpoint            string    `json:"s3_endpoint"`
+	S3Region              string    `json:"s3_region"`
+	S3Bucket              string    `json:"s3_bucket"`
+	S3Prefix              string    `json:"s3_prefix"`
+	S3AccessKey           string    `json:"s3_access_key,omitempty"`
+	S3SecretKey           string    `json:"s3_secret_key,omitempty"`
+	S3AccessKeyConfigured bool      `json:"s3_access_key_configured"`
+	S3SecretKeyConfigured bool      `json:"s3_secret_key_configured"`
+	S3RetentionCount      int       `json:"s3_retention_count"`
+	S3ForcePathStyle      bool      `json:"s3_force_path_style"`
+	LastRunAt             time.Time `json:"last_run_at,omitempty"`
+	LastStatus            string    `json:"last_status,omitempty"`
+	LastError             string    `json:"last_error,omitempty"`
+	UpdatedAt             time.Time `json:"updated_at"`
 }
 
 func backupConfigDTOFrom(cfg *db.BackupConfig) backupConfigDTO {
 	if cfg == nil {
 		return backupConfigDTO{}
 	}
-	return backupConfigDTO{
+	accessConfigured := len(cfg.S3AccessKeyEnc) > 0
+	secretConfigured := len(cfg.S3SecretKeyEnc) > 0
+	dto := backupConfigDTO{
 		Enabled: cfg.Enabled, Interval: cfg.Interval, Dir: cfg.Dir,
 		RetentionCount: cfg.RetentionCount, IncludeServices: cfg.IncludeServices,
+		S3Enabled: cfg.S3Enabled, S3Endpoint: cfg.S3Endpoint, S3Region: cfg.S3Region,
+		S3Bucket: cfg.S3Bucket, S3Prefix: cfg.S3Prefix,
+		S3AccessKeyConfigured: accessConfigured, S3SecretKeyConfigured: secretConfigured,
+		S3RetentionCount: cfg.S3RetentionCount, S3ForcePathStyle: cfg.S3ForcePathStyle,
 		LastRunAt: cfg.LastRunAt, LastStatus: cfg.LastStatus, LastError: cfg.LastError,
 		UpdatedAt: cfg.UpdatedAt,
 	}
+	if accessConfigured {
+		dto.S3AccessKey = backup.MaskedSecret
+	}
+	if secretConfigured {
+		dto.S3SecretKey = backup.MaskedSecret
+	}
+	return dto
 }
 
 type backupRunDTO struct {
@@ -91,6 +115,9 @@ type backupRunDTO struct {
 	ServiceFiles int       `json:"service_files"`
 	Pruned       int       `json:"pruned"`
 	Error        string    `json:"error,omitempty"`
+	UploadStatus string    `json:"upload_status,omitempty"`
+	UploadError  string    `json:"upload_error,omitempty"`
+	RemoteKey    string    `json:"remote_key,omitempty"`
 }
 
 func (s *Server) requireBackups(w http.ResponseWriter) bool {
@@ -126,6 +153,7 @@ func (s *Server) handleListBackups(w http.ResponseWriter, r *http.Request) {
 			ID: run.ID, StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
 			Status: run.Status, SnapshotPath: run.SnapshotPath, SnapshotSize: run.SnapshotSize,
 			ServiceFiles: run.ServiceFiles, Pruned: run.Pruned, Error: run.Error,
+			UploadStatus: run.UploadStatus, UploadError: run.UploadError, RemoteKey: run.RemoteKey,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -148,11 +176,20 @@ func (s *Server) handleGetBackupConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 type backupConfigRequest struct {
-	Enabled         *bool   `json:"backup_enabled"`
-	Interval        *string `json:"backup_interval"`
-	Dir             *string `json:"backup_dir"`
-	RetentionCount  *int    `json:"backup_retention_count"`
-	IncludeServices *bool   `json:"backup_include_services"`
+	Enabled          *bool   `json:"backup_enabled"`
+	Interval         *string `json:"backup_interval"`
+	Dir              *string `json:"backup_dir"`
+	RetentionCount   *int    `json:"backup_retention_count"`
+	IncludeServices  *bool   `json:"backup_include_services"`
+	S3Enabled        *bool   `json:"s3_enabled"`
+	S3Endpoint       *string `json:"s3_endpoint"`
+	S3Region         *string `json:"s3_region"`
+	S3Bucket         *string `json:"s3_bucket"`
+	S3Prefix         *string `json:"s3_prefix"`
+	S3RetentionCount *int    `json:"s3_retention_count"`
+	S3ForcePathStyle *bool   `json:"s3_force_path_style"`
+	S3AccessKey      *string `json:"s3_access_key"`
+	S3SecretKey      *string `json:"s3_secret_key"`
 }
 
 func (s *Server) handleUpdateBackupConfig(w http.ResponseWriter, r *http.Request) {
@@ -167,12 +204,28 @@ func (s *Server) handleUpdateBackupConfig(w http.ResponseWriter, r *http.Request
 	cfg, err := s.backups.UpdateSchedule(r.Context(), backup.ScheduleInput{
 		Enabled: req.Enabled, Interval: req.Interval, Dir: req.Dir,
 		RetentionCount: req.RetentionCount, IncludeServices: req.IncludeServices,
+		S3Enabled: req.S3Enabled, S3Endpoint: req.S3Endpoint, S3Region: req.S3Region,
+		S3Bucket: req.S3Bucket, S3Prefix: req.S3Prefix,
+		S3RetentionCount: req.S3RetentionCount, S3ForcePathStyle: req.S3ForcePathStyle,
+		S3AccessKey: req.S3AccessKey, S3SecretKey: req.S3SecretKey,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"config": backupConfigDTOFrom(cfg)})
+}
+
+func (s *Server) handleTestS3(w http.ResponseWriter, r *http.Request) {
+	if !s.requireBackups(w) {
+		return
+	}
+	result, err := s.backups.TestS3(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (s *Server) handleRunBackup(w http.ResponseWriter, r *http.Request) {

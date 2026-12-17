@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Archive, Bell, KeyRound, LogOut, Play, Plus, Send, Trash2 } from "lucide-react";
+import { Archive, Bell, Cloud, KeyRound, LogOut, Play, Plus, RefreshCw, Send, Trash2 } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { formatBytes, formatDate } from "../lib/format";
-import type { BackupsResponse, NotificationTarget, Registry, SystemInfo, User } from "../types";
+import type { BackupRun, BackupsResponse, NotificationTarget, Registry, S3TestResult, SystemInfo, User } from "../types";
 import {
   Button,
   ErrorNote,
@@ -28,6 +28,15 @@ type BackupForm = {
   dir: string;
   retention: number;
   includeServices: boolean;
+  s3Enabled: boolean;
+  s3Endpoint: string;
+  s3Region: string;
+  s3Bucket: string;
+  s3Prefix: string;
+  s3Retention: number;
+  s3ForcePathStyle: boolean;
+  s3AccessKey: string;
+  s3SecretKey: string;
 };
 
 const emptyRegistry = { name: "", host: "", username: "", password: "" };
@@ -38,7 +47,30 @@ const emptyBackupForm: BackupForm = {
   dir: "",
   retention: 7,
   includeServices: true,
+  s3Enabled: false,
+  s3Endpoint: "",
+  s3Region: "auto",
+  s3Bucket: "",
+  s3Prefix: "drydock/",
+  s3Retention: 14,
+  s3ForcePathStyle: false,
+  s3AccessKey: "",
+  s3SecretKey: "",
 };
+
+function uploadBadge(run: BackupRun) {
+  const status = run.upload_status || "";
+  if (status === "success") {
+    return { label: "Uploaded", className: "border-emerald-500/20 bg-emerald-500/10 text-emerald-300" };
+  }
+  if (status === "failed") {
+    return { label: "Upload failed", className: "border-red-500/20 bg-red-500/10 text-red-300" };
+  }
+  if (status === "skipped") {
+    return { label: "Local only", className: "border-zinc-800 bg-zinc-900 text-zinc-400" };
+  }
+  return { label: "Not uploaded", className: "border-zinc-800 bg-zinc-900 text-zinc-400" };
+}
 
 export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [info, setInfo] = useState<SystemInfo | null>(null);
@@ -70,6 +102,15 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
       dir: config.backup_dir || "",
       retention: config.backup_retention_count || 7,
       includeServices: Boolean(config.backup_include_services),
+      s3Enabled: Boolean(config.s3_enabled),
+      s3Endpoint: config.s3_endpoint || "",
+      s3Region: config.s3_region || "auto",
+      s3Bucket: config.s3_bucket || "",
+      s3Prefix: config.s3_prefix || "drydock/",
+      s3Retention: config.s3_retention_count || 14,
+      s3ForcePathStyle: Boolean(config.s3_force_path_style),
+      s3AccessKey: "",
+      s3SecretKey: "",
     });
   }, [user.role]);
 
@@ -209,9 +250,18 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
           backup_dir: backupForm.dir,
           backup_retention_count: Math.round(Number(backupForm.retention)),
           backup_include_services: backupForm.includeServices,
+          s3_enabled: backupForm.s3Enabled,
+          s3_endpoint: backupForm.s3Endpoint,
+          s3_region: backupForm.s3Region,
+          s3_bucket: backupForm.s3Bucket,
+          s3_prefix: backupForm.s3Prefix,
+          s3_retention_count: Math.round(Number(backupForm.s3Retention)),
+          s3_force_path_style: backupForm.s3ForcePathStyle,
+          s3_access_key: backupForm.s3AccessKey,
+          s3_secret_key: backupForm.s3SecretKey,
         }),
       });
-      setNotice("Backup schedule saved.");
+      setNotice("Backup schedule and S3 settings saved.");
       await loadExtras();
     } catch (err) {
       setError(errorMessage(err));
@@ -226,8 +276,24 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
     setNotice("");
     try {
       await api("/api/backups/run", { method: "POST" });
-      setNotice("Backup completed and retention pruning ran.");
+      setNotice("Backup run finished. Check the run badges for off-site upload status.");
       await loadExtras();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function testS3Connection() {
+    setBusy("s3-test");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<S3TestResult>("/api/backups/test-s3", { method: "POST" });
+      setNotice(
+        `S3 connection succeeded for bucket ${result.bucket} at ${result.endpoint} using ${result.addressing}-style addressing.`,
+      );
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -546,7 +612,127 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
                   Include native database add-on dumps
                 </label>
               </div>
-              <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <div className="mt-5 border-t border-zinc-800 pt-5">
+                <div className="mb-1 flex items-center gap-2 text-sm font-medium text-zinc-200">
+                  <Cloud className="size-4 text-zinc-500" aria-hidden="true" />
+                  Off-site S3 backup
+                </div>
+                <p className="mb-4 max-w-2xl text-xs leading-5 text-zinc-500">
+                  Upload verified SQLite snapshots and included service dumps after integrity checks. Works with Cloudflare R2, Backblaze B2, AWS S3 and MinIO. Custom endpoints use path-style addressing by default.
+                </p>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+                  <input
+                    type="checkbox"
+                    checked={backupForm.s3Enabled}
+                    onChange={(event) => setBackupForm({ ...backupForm, s3Enabled: event.target.checked })}
+                    className="size-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                  />
+                  Upload backups to S3 after each run
+                </label>
+                <div className="mt-4 grid gap-4 md:grid-cols-4">
+                  <div className="md:col-span-2">
+                    <Field label="S3 endpoint" hint="Leave empty for AWS S3. Use the provider endpoint for R2, B2 or MinIO.">
+                      <TextInput
+                        value={backupForm.s3Endpoint}
+                        onChange={(event) => setBackupForm({ ...backupForm, s3Endpoint: event.target.value })}
+                        placeholder="https://<account>.r2.cloudflarestorage.com"
+                        className="font-mono"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Region" hint="R2 uses auto. MinIO accepts us-east-1.">
+                    <TextInput
+                      value={backupForm.s3Region}
+                      onChange={(event) => setBackupForm({ ...backupForm, s3Region: event.target.value })}
+                      placeholder="auto"
+                      className="font-mono"
+                    />
+                  </Field>
+                  <Field label="Bucket">
+                    <TextInput
+                      value={backupForm.s3Bucket}
+                      onChange={(event) => setBackupForm({ ...backupForm, s3Bucket: event.target.value })}
+                      placeholder="drydock-backups"
+                      className="font-mono"
+                    />
+                  </Field>
+                  <div className="md:col-span-2">
+                    <Field label="Key prefix" hint="Remote retention is applied only to Drydock backup files under this prefix.">
+                      <TextInput
+                        value={backupForm.s3Prefix}
+                        onChange={(event) => setBackupForm({ ...backupForm, s3Prefix: event.target.value })}
+                        placeholder="drydock/"
+                        className="font-mono"
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Remote retention count" hint="Keep the newest N remote backup sets.">
+                    <TextInput
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={backupForm.s3Retention}
+                      onChange={(event) => setBackupForm({ ...backupForm, s3Retention: Number(event.target.value) })}
+                      className="tabular-nums"
+                    />
+                  </Field>
+                  <div className="flex items-end pb-2">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-zinc-400">
+                      <input
+                        type="checkbox"
+                        checked={backupForm.s3ForcePathStyle}
+                        onChange={(event) => setBackupForm({ ...backupForm, s3ForcePathStyle: event.target.checked })}
+                        className="size-4 rounded border-zinc-700 bg-zinc-900 accent-emerald-500"
+                      />
+                      Force path-style addressing
+                    </label>
+                  </div>
+                  <Field
+                    label="Access key ID"
+                    hint={
+                      backups?.config.s3_access_key_configured
+                        ? "Encrypted credential stored. Leave blank to keep it."
+                        : "Encrypted at rest and never returned by the API."
+                    }
+                  >
+                    <TextInput
+                      type="password"
+                      value={backupForm.s3AccessKey}
+                      onChange={(event) => setBackupForm({ ...backupForm, s3AccessKey: event.target.value })}
+                      placeholder={backups?.config.s3_access_key_configured ? "Configured" : "Access key ID"}
+                      autoComplete="off"
+                    />
+                  </Field>
+                  <Field
+                    label="Secret access key"
+                    hint={
+                      backups?.config.s3_secret_key_configured
+                        ? "Encrypted credential stored. Leave blank to keep it."
+                        : "Encrypted at rest and never returned by the API."
+                    }
+                  >
+                    <TextInput
+                      type="password"
+                      value={backupForm.s3SecretKey}
+                      onChange={(event) => setBackupForm({ ...backupForm, s3SecretKey: event.target.value })}
+                      placeholder={backups?.config.s3_secret_key_configured ? "Configured" : "Secret access key"}
+                      autoComplete="off"
+                    />
+                  </Field>
+                </div>
+                <div className="mt-4 flex flex-wrap justify-end gap-2">
+                  <Button
+                    variant="neutral"
+                    icon={<RefreshCw className="size-4" aria-hidden="true" />}
+                    onClick={testS3Connection}
+                    disabled={busy === "s3-test"}
+                  >
+                    {busy === "s3-test" ? "Testing" : "Test S3 connection"}
+                  </Button>
+                </div>
+              </div>
+
+              <div className="mt-5 flex flex-wrap justify-end gap-2">
                 <Button
                   variant="create"
                   icon={<Play className="size-4" aria-hidden="true" />}
@@ -604,6 +790,56 @@ export function SettingsPage({ user, onLogout }: { user: User; onLogout: () => v
                         </div>
                       </div>
                     ))}
+                  </div>
+                )}
+              </div>
+              <div className="mt-4">
+                <div className="mb-2 flex items-center gap-2 text-xs font-medium text-zinc-300">
+                  <Cloud className="size-3.5 text-zinc-500" aria-hidden="true" />
+                  Recent runs and upload status
+                </div>
+                {(backups?.runs || []).length === 0 ? (
+                  <div className="rounded-md border border-dashed border-zinc-800 px-3 py-5 text-center text-xs text-zinc-500">
+                    No backup runs recorded yet.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {(backups?.runs || []).slice(0, 8).map((run) => {
+                      const badge = uploadBadge(run);
+                      return (
+                        <div
+                          key={run.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-zinc-800 bg-zinc-900/30 px-3 py-2 text-xs"
+                        >
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="text-zinc-300">{formatDate(run.started_at)}</span>
+                            <span
+                              className={
+                                run.status === "success"
+                                  ? "rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300"
+                                  : "rounded border border-red-500/20 bg-red-500/10 px-1.5 py-0.5 text-[10px] font-medium text-red-300"
+                              }
+                            >
+                              {run.status === "success" ? "Backup ok" : "Backup failed"}
+                            </span>
+                            <span className={`rounded border px-1.5 py-0.5 text-[10px] font-medium ${badge.className}`}>
+                              {badge.label}
+                            </span>
+                          </div>
+                          <div className="flex min-w-0 flex-col items-end gap-1 text-right">
+                            {run.remote_key ? (
+                              <span className="max-w-[22rem] truncate font-mono text-[11px] text-zinc-500">{run.remote_key}</span>
+                            ) : null}
+                            {run.upload_error ? (
+                              <span className="max-w-[24rem] truncate text-[11px] text-red-300">{run.upload_error}</span>
+                            ) : null}
+                            {run.error ? (
+                              <span className="max-w-[24rem] truncate text-[11px] text-red-300">{run.error}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

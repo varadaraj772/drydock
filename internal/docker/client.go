@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/docker/docker/api/types"
 	"github.com/docker/docker/api/types/build"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/image"
@@ -424,6 +425,96 @@ func (c *Client) BuildCachePrune(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	return int64(report.SpaceReclaimed), nil
+}
+
+// ListImages returns local image summaries, including intermediate/dangling
+// images that are relevant to safe prune decisions.
+func (c *Client) ListImages(ctx context.Context) ([]image.Summary, error) {
+	images, err := c.cli.ImageList(ctx, image.ListOptions{All: true})
+	if err != nil {
+		return nil, fmt.Errorf("docker: list images: %w", err)
+	}
+	return images, nil
+}
+
+// ListContainers returns container summaries. all=false returns only running
+// containers.
+func (c *Client) ListContainers(ctx context.Context, all bool) ([]container.Summary, error) {
+	containers, err := c.cli.ContainerList(ctx, container.ListOptions{All: all})
+	if err != nil {
+		return nil, fmt.Errorf("docker: list containers: %w", err)
+	}
+	return containers, nil
+}
+
+// BuildCacheReclaimable reports unused Builder cache bytes without pruning.
+func (c *Client) BuildCacheReclaimable(ctx context.Context) (int64, error) {
+	usage, err := c.cli.DiskUsage(ctx, types.DiskUsageOptions{
+		Types: []types.DiskUsageObject{types.BuildCacheObject},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("docker: build cache usage: %w", err)
+	}
+	var reclaimable int64
+	for _, record := range usage.BuildCache {
+		if record != nil && !record.InUse && record.Size > 0 {
+			reclaimable += record.Size
+		}
+	}
+	return reclaimable, nil
+}
+
+// DiskUsageReport is a compact, read-only summary for doctor diagnostics.
+type DiskUsageReport struct {
+	TotalImageBytes  int64 `json:"total_image_bytes"`
+	ReclaimableBytes int64 `json:"reclaimable_bytes"`
+	DanglingImages   int   `json:"dangling_images"`
+	BuildCacheBytes  int64 `json:"build_cache_bytes"`
+	Volumes          int   `json:"volumes"`
+}
+
+// DiskUsageReport summarizes image, unused build cache and volume usage without
+// mutating the Docker host.
+func (c *Client) DiskUsageReport(ctx context.Context) (DiskUsageReport, error) {
+	usage, err := c.cli.DiskUsage(ctx, types.DiskUsageOptions{})
+	if err != nil {
+		return DiskUsageReport{}, fmt.Errorf("docker: disk usage: %w", err)
+	}
+	var report DiskUsageReport
+	for _, img := range usage.Images {
+		if img == nil {
+			continue
+		}
+		report.TotalImageBytes += img.Size
+		if imgIsDangling(img.RepoTags, img.RepoDigests) && img.Size > 0 {
+			report.ReclaimableBytes += img.Size
+			report.DanglingImages++
+		}
+	}
+	for _, record := range usage.BuildCache {
+		if record != nil && !record.InUse && record.Size > 0 {
+			report.BuildCacheBytes += record.Size
+			report.ReclaimableBytes += record.Size
+		}
+	}
+	report.Volumes = len(usage.Volumes)
+	return report, nil
+}
+
+func imgIsDangling(tags, digests []string) bool {
+	for _, tag := range tags {
+		tag = strings.TrimSpace(tag)
+		if tag != "" && !strings.HasPrefix(tag, "<none>") {
+			return false
+		}
+	}
+	for _, digest := range digests {
+		digest = strings.TrimSpace(digest)
+		if digest != "" && !strings.HasPrefix(digest, "<none>") {
+			return false
+		}
+	}
+	return true
 }
 
 // ContainerSpec describes one app container. All values are explicit; nothing

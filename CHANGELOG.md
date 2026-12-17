@@ -3,6 +3,57 @@
 All notable changes to Drydock are documented here. The project follows
 semantic versioning for release tags.
 
+## v0.2.3
+
+Schema v8 extends `backup_config` with encrypted off-site S3 settings and
+`backup_runs` with upload status, error and remote key fields. Opening an older
+database applies the forward-only migration automatically.
+
+### Added
+
+- Pure-Go AWS Signature Version 4 S3 support using only the standard library.
+  Off-site backups work with Cloudflare R2, Backblaze B2, AWS S3 and MinIO.
+  Custom endpoints default to path-style addressing, `s3_force_path_style`
+  forces path style and standard AWS endpoints use virtual-hosted style.
+- Encrypted `s3_access_key_encrypted` and `s3_secret_key_encrypted` credentials,
+  `s3_enabled`, `s3_endpoint`, `s3_region` (default `auto`), `s3_bucket`,
+  `s3_prefix` (default `drydock/`), `s3_retention_count` (default `14`) and
+  `s3_force_path_style`. S3 keys join the shared secret redaction index.
+- Scheduled backup uploads send the integrity-checked SQLite snapshot and
+  included service dumps to S3, then prune remote Drydock backup sets older
+  than `s3_retention_count` deterministically by timestamp. Upload failures
+  preserve the valid local snapshot, record `upload_status`, `upload_error` and
+  `remote_key` on `backup_runs`, notify configured targets, log the error and
+  surface as a `backup.s3` warning in `drydock doctor`.
+- `GET/PUT /api/backups/config` expose masked S3 credentials and preserve
+  existing encrypted values when credentials are omitted or sent as the mask.
+  `POST /api/backups/test-s3` verifies connectivity and credentials.
+- CLI commands `drydock backup test-s3` and
+  `drydock backup pull <remote-key-or-latest> [--out PATH]`.
+- Dashboard Settings backup panel off-site S3 section with encrypted credential
+  inputs, a test connection button and per-run backup and upload status badges.
+- Safe Docker maintenance through `drydock prune [--dry-run]
+  [--include-build-cache]` and `POST /api/system/prune` (`dry_run` boolean).
+  Only dangling images are removed, and build cache is pruned only when
+  requested. Active deployment images, rollback checkpoints, database add-on
+  images and container images are protected. Persistent named volumes are never
+  touched. Reports distinguish reclaimable bytes on dry runs from reclaimed
+  bytes after pruning.
+- MCP tool `prune_preview` provides a read-only dry-run estimate and never
+  deletes images or build cache.
+- `drydock doctor` adds a `disk.docker` check that warns when free disk space
+  falls below the configured threshold or reclaimable Docker space exceeds the
+  configured cap.
+
+### Changed
+
+- SQLite schema is now version 8. Migrations remain forward-only and automatic.
+- Optional `DRYDOCK_S3_ENABLED`, `DRYDOCK_S3_ENDPOINT`, `DRYDOCK_S3_REGION`,
+  `DRYDOCK_S3_BUCKET`, `DRYDOCK_S3_PREFIX`, `DRYDOCK_S3_ACCESS_KEY`,
+  `DRYDOCK_S3_SECRET_KEY`, `DRYDOCK_S3_RETENTION` and
+  `DRYDOCK_S3_FORCE_PATH_STYLE` environment variables seed the daemon backup
+  configuration. Credentials are sealed into SQLite before use.
+
 ## v0.2.2
 
 Schema v7 adds `backup_config`, `backup_runs` and `project_metrics`. Opening an

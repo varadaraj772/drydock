@@ -46,8 +46,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 7 {
-		t.Fatalf("schema version = %d, want 7", version)
+	if version != 8 {
+		t.Fatalf("schema version = %d, want 8", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -79,9 +79,86 @@ func TestMigrationsFromV1(t *testing.T) {
 		`SELECT enabled, interval, backup_dir, retention_count, include_services,
 			last_run_at, last_status, last_error FROM backup_config LIMIT 1`,
 		`SELECT timestamp, cpu_percent, memory_rss_mb, memory_limit_mb, event_type FROM project_metrics LIMIT 1`,
+		`SELECT s3_enabled, s3_endpoint, s3_region, s3_bucket, s3_prefix,
+			s3_access_key_encrypted, s3_secret_key_encrypted, s3_retention_count,
+			s3_force_path_style FROM backup_config LIMIT 1`,
+		`SELECT upload_status, upload_error, remote_key FROM backup_runs LIMIT 1`,
 	} {
 		if _, err := database.Writer().Exec(query); err != nil {
 			t.Fatalf("missing migration column for %q: %v", query, err)
 		}
+	}
+}
+
+// TestMigrationV7ToV8PreservesBackupConfig builds a version 7 database with an
+// existing scheduled backup row and checks the S3 defaults applied by v8.
+func TestMigrationV7ToV8PreservesBackupConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "drydock.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 7; i++ {
+		for _, stmt := range migrations[i] {
+			if _, err := raw.Exec(stmt); err != nil {
+				t.Fatalf("exec migration %d: %v", i+1, err)
+			}
+		}
+	}
+	if _, err := raw.Exec(`PRAGMA user_version = 7`); err != nil {
+		t.Fatal(err)
+	}
+	now := "2026-12-01T00:00:00Z"
+	if _, err := raw.Exec(`INSERT INTO backup_config
+		(id, enabled, interval, backup_dir, retention_count, include_services,
+		 last_run_at, last_status, last_error, updated_at)
+		VALUES (1, 1, '@daily', '/srv/backups', 5, 0, ?, 'success', '', ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO backup_runs
+		(id, started_at, finished_at, status, snapshot_path, snapshot_size,
+		 service_files, pruned, error, created_at)
+		VALUES ('bkp_old', ?, ?, 'success', '/srv/backups/old.db', 10, 0, 0, '', ?)`, now, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	database, err := Open(context.Background(), Options{Path: path})
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	defer database.Close()
+	ctx := context.Background()
+	version, err := database.SchemaVersion(ctx)
+	if err != nil || version != 8 {
+		t.Fatalf("schema version = %d, %v; want 8", version, err)
+	}
+	cfg, err := database.GetBackupConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Enabled || cfg.Interval != "@daily" || cfg.Dir != "/srv/backups" ||
+		cfg.RetentionCount != 5 || cfg.IncludeServices {
+		t.Fatalf("existing backup config changed: %+v", cfg)
+	}
+	if cfg.S3Enabled || cfg.S3Region != "auto" || cfg.S3Prefix != "drydock/" ||
+		cfg.S3RetentionCount != 14 || cfg.S3ForcePathStyle {
+		t.Fatalf("unexpected S3 defaults: %+v", cfg)
+	}
+	runs, err := database.ListBackupRuns(ctx, 5)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs = %+v, err = %v", runs, err)
+	}
+	if runs[0].UploadStatus != "" || runs[0].UploadError != "" || runs[0].RemoteKey != "" {
+		t.Fatalf("unexpected upload defaults: %+v", runs[0])
+	}
+	health, err := Inspect(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !health.BackupConfigured || !health.BackupEnabled || health.BackupS3Enabled {
+		t.Fatalf("unexpected health: %+v", health)
 	}
 }

@@ -293,6 +293,21 @@ var migrations = [][]string{
 		)`,
 		`CREATE INDEX project_metrics_project_time_idx ON project_metrics(project_id, timestamp DESC)`,
 	},
+	// 8: encrypted off-site S3 backup configuration and upload tracking
+	{
+		`ALTER TABLE backup_config ADD COLUMN s3_enabled INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE backup_config ADD COLUMN s3_endpoint TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE backup_config ADD COLUMN s3_region TEXT NOT NULL DEFAULT 'auto'`,
+		`ALTER TABLE backup_config ADD COLUMN s3_bucket TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE backup_config ADD COLUMN s3_prefix TEXT NOT NULL DEFAULT 'drydock/'`,
+		`ALTER TABLE backup_config ADD COLUMN s3_access_key_encrypted BLOB`,
+		`ALTER TABLE backup_config ADD COLUMN s3_secret_key_encrypted BLOB`,
+		`ALTER TABLE backup_config ADD COLUMN s3_retention_count INTEGER NOT NULL DEFAULT 14`,
+		`ALTER TABLE backup_config ADD COLUMN s3_force_path_style INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE backup_runs ADD COLUMN upload_status TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE backup_runs ADD COLUMN upload_error TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE backup_runs ADD COLUMN remote_key TEXT NOT NULL DEFAULT ''`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

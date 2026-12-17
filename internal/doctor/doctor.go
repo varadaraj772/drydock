@@ -11,6 +11,13 @@ import (
 
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/docker"
+)
+
+// Default disk pressure thresholds used by doctor.
+const (
+	DefaultMinFreeDiskBytes    = uint64(2 << 30)
+	DefaultReclaimableCapBytes = uint64(5 << 30)
 )
 
 // Status values used by every check.
@@ -59,11 +66,13 @@ type CaddyProbe interface {
 
 // Options wires doctor to the current process and optional probes.
 type Options struct {
-	Config       config.Config
-	Docker       DockerProbe
-	Caddy        CaddyProbe
-	DockerSocket string
-	Version      string
+	Config              config.Config
+	Docker              DockerProbe
+	Caddy               CaddyProbe
+	DockerSocket        string
+	Version             string
+	MinFreeDiskBytes    uint64
+	ReclaimableCapBytes uint64
 }
 
 // DefaultDockerSocket derives the local Unix socket path from DOCKER_HOST.
@@ -164,6 +173,48 @@ func Run(ctx context.Context, opts Options) Report {
 	} else {
 		add(diskCheck("disk.data", "Data filesystem", dataDir))
 	}
+	if probe, ok := opts.Docker.(interface {
+		DiskUsageReport(context.Context) (docker.DiskUsageReport, error)
+	}); ok && opts.Docker != nil {
+		usageCtx, usageCancel := context.WithTimeout(ctx, 10*time.Second)
+		usage, usageErr := probe.DiskUsageReport(usageCtx)
+		usageCancel()
+		if usageErr != nil {
+			add(Check{ID: "disk.docker", Label: "Docker disk usage", Status: StatusWarn,
+				Message: usageErr.Error()})
+		} else {
+			minFree := opts.MinFreeDiskBytes
+			if minFree == 0 {
+				minFree = DefaultMinFreeDiskBytes
+			}
+			reclaimableCap := opts.ReclaimableCapBytes
+			if reclaimableCap == 0 {
+				reclaimableCap = DefaultReclaimableCapBytes
+			}
+			check := Check{ID: "disk.docker", Label: "Docker disk usage", Status: StatusOK}
+			message := fmt.Sprintf("images %s, reclaimable %s, %d dangling images",
+				formatBytes(uint64(max64(usage.TotalImageBytes))),
+				formatBytes(uint64(max64(usage.ReclaimableBytes))),
+				usage.DanglingImages)
+			diskPath := dataDir
+			if info, err := os.Stat(diskPath); err != nil || !info.IsDir() {
+				diskPath = "/"
+			}
+			if free, err := diskFreeBytes(diskPath); err == nil {
+				message += fmt.Sprintf(", %s free on %s", formatBytes(free), diskPath)
+				if free < minFree {
+					check.Status = StatusWarn
+					message += fmt.Sprintf(" (below %s free threshold)", formatBytes(minFree))
+				}
+			}
+			if usage.ReclaimableBytes > int64(reclaimableCap) {
+				check.Status = StatusWarn
+				message += fmt.Sprintf(" (reclaimable above %s cap)", formatBytes(reclaimableCap))
+			}
+			check.Message = message
+			add(check)
+		}
+	}
 
 	add(masterKeyCheck(opts.Config.MasterKeyPath))
 
@@ -196,6 +247,7 @@ func Run(ctx context.Context, opts Options) Report {
 		add(Check{ID: "sqlite.schema", Label: "SQLite schema", Status: StatusInfo,
 			Message: fmt.Sprintf("version %d", health.SchemaVersion)})
 		add(backupCheck(health))
+		add(backupUploadCheck(health))
 	}
 
 	if opts.Version != "" {
@@ -280,6 +332,45 @@ func backupCheck(health db.Health) Check {
 		check.Message = "enabled; no backup run recorded yet"
 	}
 	return check
+}
+
+func backupUploadCheck(health db.Health) Check {
+	check := Check{ID: "backup.s3", Label: "Off-site backup upload"}
+	if !health.BackupConfigured || !health.BackupS3Enabled {
+		check.Status = StatusInfo
+		check.Message = "off-site S3 backup disabled"
+		return check
+	}
+	switch health.BackupUploadStatus {
+	case "success":
+		check.Status = StatusOK
+		if health.BackupRemoteKey != "" {
+			check.Message = fmt.Sprintf("last upload succeeded: %s", health.BackupRemoteKey)
+		} else {
+			check.Message = "last upload succeeded"
+		}
+	case "failed":
+		check.Status = StatusWarn
+		if health.BackupUploadError != "" {
+			check.Message = fmt.Sprintf("last upload failed: %s", health.BackupUploadError)
+		} else {
+			check.Message = "last upload failed"
+		}
+	case "":
+		check.Status = StatusWarn
+		check.Message = "enabled; no S3 upload recorded yet"
+	default:
+		check.Status = StatusInfo
+		check.Message = fmt.Sprintf("last upload status %s", health.BackupUploadStatus)
+	}
+	return check
+}
+
+func max64(value int64) int64 {
+	if value < 0 {
+		return 0
+	}
+	return value
 }
 
 func masterKeyCheck(path string) Check {

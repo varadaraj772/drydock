@@ -4,8 +4,36 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/varadaraj772/drydock/internal/prune"
 	"github.com/varadaraj772/drydock/internal/state"
 )
+
+type pruneRequest struct {
+	DryRun            bool `json:"dry_run"`
+	IncludeBuildCache bool `json:"include_build_cache"`
+}
+
+func (s *Server) handleSystemPrune(w http.ResponseWriter, r *http.Request) {
+	if s.docker == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Docker client is not configured"})
+		return
+	}
+	var req pruneRequest
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
+	report, err := prune.Run(r.Context(), s.db, prune.NewDockerRuntime(s.docker), prune.Options{
+		DryRun: req.DryRun, IncludeBuildCache: req.IncludeBuildCache, Logger: s.log,
+	})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "report": report})
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
 
 type gcRequest struct {
 	ProjectID string `json:"project_id"`

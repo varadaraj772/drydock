@@ -22,6 +22,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/domaincheck"
 	"github.com/varadaraj772/drydock/internal/metrics"
 	"github.com/varadaraj772/drydock/internal/pipeline"
+	"github.com/varadaraj772/drydock/internal/prune"
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
@@ -203,6 +204,8 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (callResult,
 		value, err = s.getProjectMetrics(ctx, args)
 	case "service_lifecycle":
 		value, err = s.serviceLifecycle(ctx, args)
+	case "prune_preview":
+		value, err = s.prunePreview(ctx, args)
 	default:
 		return callResult{}, fmt.Errorf("unknown tool %q", params.Name)
 	}
@@ -583,6 +586,26 @@ func (s *Server) serviceLifecycle(ctx context.Context, raw json.RawMessage) (any
 	}, nil
 }
 
+func (s *Server) prunePreview(ctx context.Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		IncludeBuildCache bool `json:"include_build_cache"`
+	}
+	if err := decodeArgs(raw, &args); err != nil {
+		return nil, err
+	}
+	if s.deps.Docker == nil {
+		return nil, errors.New("Docker client is not configured")
+	}
+	// Always a read-only dry run: prune_preview never removes images or cache.
+	report, err := prune.Run(ctx, s.deps.DB, prune.NewDockerRuntime(s.deps.Docker), prune.Options{
+		DryRun: true, IncludeBuildCache: args.IncludeBuildCache, Logger: s.log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return report, nil
+}
+
 func (s *Server) doctor(ctx context.Context) (any, error) {
 	report := diag.Run(ctx, diag.Options{
 		Config: s.deps.Config, Docker: s.deps.Docker, Caddy: s.deps.Caddy,
@@ -650,5 +673,8 @@ func tools() []tool {
 			"service": stringProp("Service name or ID."),
 			"action":  map[string]any{"type": "string", "enum": []string{"start", "stop", "restart", "status"}},
 		}, "service", "action")},
+		{Name: "prune_preview", Description: "Read-only dry-run report of reclaimable dangling images and optional unused build cache. Never deletes anything.", InputSchema: object(map[string]any{
+			"include_build_cache": map[string]any{"type": "boolean", "description": "Include unused BuildKit cache in the reclaimable estimate."},
+		})},
 	}
 }

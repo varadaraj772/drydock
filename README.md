@@ -70,7 +70,7 @@ are also supported.
    Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.2.2 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.2.3 sudo -E sh scripts/install.sh
    ```
 
 2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
@@ -115,7 +115,7 @@ Caddy :80/:443  <--- TLS, host routes, automatic certificates
    |  Unix admin socket /run/caddy/admin.sock, mode 0660
    v
 drydockd
-   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v7
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v8
    |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
    |-- Docker Engine SDK over /var/run/docker.sock
    |     |-- per-project bridge network drydock_net_<project_id>
@@ -127,17 +127,18 @@ drydockd
    |     |-- Railpack prepare/build for framework detection
    |     |-- generated GitHub Actions workflow and GHCR image deploy
    |-- config-only reload from the active or checkpointed local image
-   |-- scheduled backup scheduler and 60-second metrics sampler
+   |-- scheduled backup scheduler with optional off-site S3 uploads
+   |-- 60-second metrics sampler and safe Docker image/cache pruning
    |-- registry credentials for authenticated image pulls
    |-- outbound notification targets
    |-- embedded React dashboard and SSE log stream
    |-- stdio MCP server and Compose importer
 ```
 
-Schema v7 adds the `backup_config`, `backup_runs` and `project_metrics`
-tables. Opening an older database applies the forward-only migration
-automatically. Existing projects, routes, deployments and secrets are
-preserved.
+Schema v8 extends the `backup_config` and `backup_runs` tables with encrypted
+off-site S3 settings and upload tracking. Opening an older database applies the
+forward-only migrations automatically. Existing projects, routes, deployments,
+scheduled backups and secrets are preserved.
 
 Release flow:
 
@@ -284,6 +285,77 @@ POST /api/backups/run
 `POST /api/backups/run` runs a full scheduled-format backup and retention prune
 immediately.
 
+## Off-site S3 backups
+
+Drydock can upload each integrity-checked SQLite snapshot and its included
+native service dumps to any S3-compatible bucket using a small standard-library
+SigV4 client. Cloudflare R2, Backblaze B2, AWS S3 and MinIO are supported
+without an AWS SDK.
+
+Configure the bucket in Settings or through the backup config API:
+
+```sh
+drydock backup test-s3
+drydock backup pull latest --out /var/lib/drydock/pulled-backup.db
+drydock backup pull drydock/drydock-20261216T080000.000000000Z.db --out restored.db
+```
+
+| Setting | Default | Environment variable |
+| --- | --- | --- |
+| `s3_enabled` | `false` | `DRYDOCK_S3_ENABLED` |
+| `s3_endpoint` | empty (AWS S3) | `DRYDOCK_S3_ENDPOINT` |
+| `s3_region` | `auto` | `DRYDOCK_S3_REGION` |
+| `s3_bucket` | empty | `DRYDOCK_S3_BUCKET` |
+| `s3_prefix` | `drydock/` | `DRYDOCK_S3_PREFIX` |
+| `s3_retention_count` | `14` | `DRYDOCK_S3_RETENTION` |
+| `s3_force_path_style` | `false` | `DRYDOCK_S3_FORCE_PATH_STYLE` |
+| `s3_access_key` | empty | `DRYDOCK_S3_ACCESS_KEY` |
+| `s3_secret_key` | empty | `DRYDOCK_S3_SECRET_KEY` |
+
+Access keys are encrypted at rest and included in the shared redaction index.
+API responses mask them and `PUT /api/backups/config` preserves existing
+encrypted values when credentials are omitted or sent as the mask. Custom
+endpoints default to path-style addressing; standard AWS endpoints use
+virtual-hosted style unless `s3_force_path_style` is enabled.
+
+Remote retention keeps the newest `s3_retention_count` timestamped backup sets
+under `s3_prefix` and deletes older Drydock backup files deterministically.
+Unrelated objects are never selected. Upload failures preserve the valid local
+snapshot, record `upload_status`, `upload_error` and `remote_key` on the
+`backup_runs` row, log and notify configured targets, and surface as a
+`backup.s3` warning in `drydock doctor`.
+
+```http
+POST /api/backups/test-s3
+```
+
+## Safe Docker prune and disk diagnostics
+
+`drydock prune` removes only dangling images and, when requested, unused
+BuildKit cache through the pooled Docker Engine API client. Active deployment
+images, rollback checkpoint images, database add-on images and images used by
+containers are protected. Persistent named volumes are never touched.
+
+```sh
+drydock prune --dry-run --include-build-cache
+drydock prune --include-build-cache
+```
+
+Dry runs report reclaimable bytes and make no mutating Docker requests. Real
+runs report reclaimed bytes. The same maintenance is available through:
+
+```http
+POST /api/system/prune
+Content-Type: application/json
+
+{"dry_run": true, "include_build_cache": true}
+```
+
+MCP exposes `prune_preview` for read-only estimates only; it never deletes
+images or cache. `drydock doctor` includes a `disk.docker` check that warns when
+free disk space drops below the configured threshold or reclaimable Docker
+space exceeds the configured cap.
+
 ## Metrics and crash timeline
 
 A bounded 60-second sampler uses the pooled Docker Engine client to record
@@ -371,6 +443,7 @@ Events:
 - `deploy.succeeded`
 - `deploy.failed`
 - `deploy.rolled_back`
+- `backup.failed` (off-site upload failure)
 
 Failure events include structured diagnostics: stage, error, deployment ID,
 project, image, commit, container ID and host port. A test action is available
@@ -421,9 +494,10 @@ Tools:
 - `reload_project`
 - `get_project_metrics`
 - `service_lifecycle`
+- `prune_preview` (read-only dry run; never deletes images or cache)
 
 Every response passes through the secret redactor. The server never returns
-environment values, passwords or webhook URLs.
+environment values, passwords, S3 keys or webhook URLs.
 
 ## Compose import
 
@@ -458,6 +532,9 @@ drydock restore [flags]            Reconcile TOML or restore a SQLite snapshot
 drydock backup --out PATH          Write an online SQLite snapshot
 drydock backup list                List scheduled backup files
 drydock backup prune --keep N      Keep the newest N timestamped backup sets
+drydock backup test-s3             Test the configured S3 bucket connection
+drydock backup pull KEY|latest     Download a remote backup object
+drydock prune [--dry-run]          Prune dangling images and optional build cache
 drydock reload PROJECT             Reload config and secrets on the active local image
 drydock rollback PROJECT           Redeploy the last healthy image
 drydock deploy-image PROJECT       Deploy a prebuilt OCI image
@@ -485,10 +562,13 @@ drydock import compose.yml --apply
 drydock backup --out /var/lib/drydock/drydock-backup.db
 drydock backup list
 drydock backup prune --keep 7
+drydock backup test-s3
+drydock backup pull latest --out /var/lib/drydock/pulled-backup.db
+drydock prune --dry-run --include-build-cache
 drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.2.2
+drydock upgrade --version v0.2.3
 drydock upgrade --no-restart
 ```
 
@@ -503,7 +583,8 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/healthz` | health and database status |
-| `GET` | `/api/system/doctor` | host and socket diagnostics |
+| `GET` | `/api/system/doctor` | host, socket, disk and backup diagnostics |
+| `POST` | `/api/system/prune` | safe dangling image and optional cache prune (`dry_run`) |
 | `GET` | `/api/projects` | list projects |
 | `POST` | `/api/projects/{id}/deployments` | queue a build or image deploy |
 | `POST` | `/api/projects/{id}/deploy-image` | deploy a prebuilt image |
@@ -518,8 +599,9 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 | `POST` | `/api/notifications/{id}/test` | send a test notification |
 | `GET` | `/api/backups` | backup config, runs and snapshots |
 | `GET` | `/api/backups/config` | scheduled backup settings |
-| `PUT` | `/api/backups/config` | update scheduled backup settings |
-| `POST` | `/api/backups/run` | run backup and retention pruning |
+| `PUT` | `/api/backups/config` | update scheduled backup and S3 settings |
+| `POST` | `/api/backups/run` | run backup, upload and retention pruning |
+| `POST` | `/api/backups/test-s3` | test encrypted S3 bucket settings |
 | `GET` | `/api/domains/check` | DNS, port, Caddy and TLS pre-flight |
 | `POST` | `/api/compose/preview` | parse a Compose file |
 | `POST` | `/api/compose/apply` | import a Compose file |
@@ -555,6 +637,15 @@ The daemon reads environment variables. CLI flags override them.
 | `DRYDOCK_BACKUP_DIR` | `<data>/backups` | timestamped backup set directory |
 | `DRYDOCK_BACKUP_RETENTION` | `7` | newest backup sets to keep |
 | `DRYDOCK_BACKUP_INCLUDE_SERVICES` | `true` | include native database dumps |
+| `DRYDOCK_S3_ENABLED` | `false` | enable off-site S3 uploads |
+| `DRYDOCK_S3_ENDPOINT` | empty | AWS S3 or S3-compatible endpoint |
+| `DRYDOCK_S3_REGION` | `auto` | signing region |
+| `DRYDOCK_S3_BUCKET` | empty | remote backup bucket |
+| `DRYDOCK_S3_PREFIX` | `drydock/` | remote key prefix |
+| `DRYDOCK_S3_RETENTION` | `14` | newest remote backup sets to keep |
+| `DRYDOCK_S3_FORCE_PATH_STYLE` | `false` | force path-style addressing |
+| `DRYDOCK_S3_ACCESS_KEY` | empty | S3 access key, sealed into SQLite |
+| `DRYDOCK_S3_SECRET_KEY` | empty | S3 secret key, sealed into SQLite |
 | `DRYDOCK_METRICS_INTERVAL` | `60s` | container metrics sampler interval |
 | `BUILDKIT_HOST` | managed local builder | external BuildKit endpoint |
 
@@ -576,8 +667,8 @@ Installer-only variables:
   decrypted only when creating the container and are injected as
   `container.Config.Env`.
 - Build and deployment logs pass through streaming redaction before SQLite
-  persistence and SSE broadcast. Registry passwords and notification URLs are
-  included in the redaction index.
+  persistence and SSE broadcast. Registry passwords, notification URLs and
+  encrypted S3 credentials are included in the redaction index.
 - Caddy's admin API is reachable only through a Unix socket owned by
   `caddy:drydock` with mode `0660`. TCP port 2019 is not used.
 - App containers drop all capabilities, set `no-new-privileges`, run with

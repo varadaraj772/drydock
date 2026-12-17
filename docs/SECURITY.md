@@ -181,8 +181,13 @@ unless `--delete-volume` or `--force` is supplied.
   add-on dumps in the configured `backup_dir`. The directory is created with
   mode `0700`, snapshot files with mode `0600`, and retention only prunes
   timestamped Drydock backup files.
-- Backup metadata, retention settings and last run status live in SQLite tables
-  `backup_config` and `backup_runs` (schema v7).
+- Backup metadata, retention settings, encrypted S3 credentials and upload
+  status live in SQLite tables `backup_config` and `backup_runs` (schema v8).
+  S3 access and secret keys are sealed with the master key and included in the
+  redaction index.
+- `drydock prune` removes only dangling images and optional unused build cache.
+  Active deployment images, rollback checkpoints, add-on images and container
+  images are protected, and persistent named volumes are never removed.
 - Container metrics and lifecycle markers live in the bounded `project_metrics`
   table. The 60-second sampler only reads Docker stats from the local Engine API
   and removes rows older than 24 hours.
