@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"path"
 	"regexp"
 	"strconv"
@@ -77,6 +78,31 @@ func New() (*Client, error) {
 // NewWithClient wraps an existing SDK client, primarily for embedding.
 func NewWithClient(cli *client.Client) *Client {
 	return &Client{cli: cli}
+}
+
+// NewFromHTTPClient wraps an existing HTTP client whose Transport dials a
+// Docker Unix socket, such as an SSH or agent tunnel transport.
+func NewFromHTTPClient(httpClient *http.Client) (*Client, error) {
+	if httpClient == nil {
+		return nil, errors.New("docker: HTTP client is required")
+	}
+	cli, err := client.NewClientWithOpts(
+		client.WithHost("http://docker"),
+		client.WithHTTPClient(httpClient),
+		client.WithVersion("1.45"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("docker: create tunnel client: %w", err)
+	}
+	return &Client{cli: cli}, nil
+}
+
+// HTTPClient returns the underlying HTTP client bound to the Engine API.
+func (c *Client) HTTPClient() *http.Client {
+	if c == nil || c.cli == nil {
+		return nil
+	}
+	return c.cli.HTTPClient()
 }
 
 // Close releases idle connections.

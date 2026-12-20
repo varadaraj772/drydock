@@ -69,6 +69,7 @@ type projectUpsertRequest struct {
 	SourceType     string  `json:"source_type"`
 	ImageRef       string  `json:"image_ref"`
 	RegistryID     string  `json:"registry_id"`
+	ServerID       string  `json:"server_id"`
 
 	BuildMode          string   `json:"build_mode"`
 	DockerfilePath     string   `json:"dockerfile_path"`
@@ -147,6 +148,11 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	serverID, err := s.resolveServerID(r.Context(), req.ServerID)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	build, err := buildFromRequest(req, "")
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -168,6 +174,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	project.SourceType = req.SourceType
 	project.ImageRef = req.ImageRef
 	project.RegistryID = strings.TrimSpace(req.RegistryID)
+	project.ServerID = serverID
 	if req.AutoDeploy != nil {
 		project.AutoDeploy = *req.AutoDeploy
 	}
@@ -276,6 +283,24 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 	}, nil
 }
 
+func (s *Server) resolveServerID(ctx context.Context, input string) (string, error) {
+	value := strings.TrimSpace(input)
+	if value == "" || value == db.ServerModeLocal {
+		return db.ServerModeLocal, nil
+	}
+	server, err := s.db.GetServer(ctx, value)
+	if errors.Is(err, db.ErrNotFound) {
+		server, err = s.db.GetServerByName(ctx, value)
+	}
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return "", fmt.Errorf("server %q was not found", value)
+		}
+		return "", err
+	}
+	return server.ID, nil
+}
+
 func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !s.projectAccess(w, r, id) {
@@ -346,6 +371,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if err := s.validateRegistry(r.Context(), req.RegistryID); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
+	}
+	if strings.TrimSpace(req.ServerID) != "" {
+		serverID, err := s.resolveServerID(r.Context(), req.ServerID)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		project.ServerID = serverID
 	}
 	project.SourceType = sourceType
 	project.ImageRef = imageRef

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdkclient "github.com/docker/docker/client"
 
@@ -53,6 +54,64 @@ func TestListTemplatesMCPTool(t *testing.T) {
 		if !ids[id] {
 			t.Fatalf("missing template %s in %s", id, text)
 		}
+	}
+}
+
+func TestListServersMCPToolRedactsSecrets(t *testing.T) {
+	server, database, _ := newServer(t)
+	seen := time.Date(2026, 12, 20, 8, 30, 0, 0, time.UTC)
+	if err := database.CreateServer(context.Background(), &db.Server{
+		ID: "srv_edge", Name: "edge-ssh", Mode: db.ServerModeSSH, Host: "10.0.0.9",
+		SSHPort: 2222, SSHUser: "root", SSHKeyEnc: []byte("MCP-SECRET-SSH-KEY"),
+		Status: db.ServerStatusOnline, LastSeenAt: seen,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.CreateServer(context.Background(), &db.Server{
+		ID: "srv_agent", Name: "edge-agent", Mode: db.ServerModeAgent,
+		AgentTokenHash: []byte("MCP-SECRET-TOKEN-HASH"), Status: db.ServerStatusPending,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	text, isError := callTool(t, server, "list_servers", map[string]any{})
+	if isError {
+		t.Fatalf("list_servers failed: %s", text)
+	}
+	for _, secret := range []string{"MCP-SECRET-SSH-KEY", "MCP-SECRET-TOKEN-HASH", "SSHKeyEnc", "AgentTokenHash"} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("list_servers leaked %q: %s", secret, text)
+		}
+	}
+	var result struct {
+		Servers []struct {
+			ID         string `json:"id"`
+			Name       string `json:"name"`
+			Mode       string `json:"mode"`
+			Status     string `json:"status"`
+			LastSeenAt string `json:"last_seen_at"`
+		} `json:"servers"`
+	}
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("decode list_servers: %v: %s", err, text)
+	}
+	if len(result.Servers) != 3 {
+		t.Fatalf("servers = %+v, want local plus two remote", result.Servers)
+	}
+	foundLocal, foundSSH := false, false
+	for _, srv := range result.Servers {
+		if srv.ID == "local" && srv.Mode == db.ServerModeLocal && srv.Status == db.ServerStatusOnline {
+			foundLocal = true
+		}
+		if srv.Name == "edge-ssh" {
+			foundSSH = true
+			if srv.Mode != db.ServerModeSSH || srv.Status != db.ServerStatusOnline ||
+				!strings.HasPrefix(srv.LastSeenAt, "2026-12-20T08:30:00") {
+				t.Fatalf("edge-ssh server summary = %+v", srv)
+			}
+		}
+	}
+	if !foundLocal || !foundSSH {
+		t.Fatalf("missing expected server summaries: %+v", result.Servers)
 	}
 }
 

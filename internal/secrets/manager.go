@@ -180,6 +180,14 @@ const (
 	BackupS3SecretKeyKind = "s3_secret_key"
 )
 
+// ServerSSHKeyName and ServerSSHKeyKind bind an SSH private key to one server.
+const ServerSSHKeyKind = "server_ssh_key"
+
+// ServerSSHKeyName is the stable secret name for a server SSH private key.
+func ServerSSHKeyName(serverID string) string {
+	return "server:" + serverID + ":ssh_key"
+}
+
 // PutInstanceSecret encrypts a named instance secret (GitHub PEM, tokens).
 func (m *Manager) PutInstanceSecret(ctx context.Context, name, kind string, value []byte) error {
 	if name == "" {
@@ -351,6 +359,21 @@ func (m *Manager) collectValues(ctx context.Context) ([]string, error) {
 		}
 	} else if !errors.Is(err, db.ErrNotFound) {
 		return nil, fmt.Errorf("secrets: load backup config during refresh: %w", err)
+	}
+	if servers, err := m.store.ListServers(ctx); err == nil {
+		for i := range servers {
+			server := &servers[i]
+			if len(server.SSHKeyEnc) == 0 {
+				continue
+			}
+			plain, err := m.OpenInstance(ServerSSHKeyName(server.ID), ServerSSHKeyKind, server.SSHKeyEnc)
+			if err != nil {
+				return nil, fmt.Errorf("secrets: decrypt server %s ssh key: %w", server.ID, err)
+			}
+			values = append(values, string(plain))
+		}
+	} else {
+		return nil, fmt.Errorf("secrets: load servers during refresh: %w", err)
 	}
 	if app, err := m.store.GetGitHubApp(ctx); err == nil {
 		pemValue, err := m.OpenInstance("github_app_pem", "pem", app.PEMEnc)

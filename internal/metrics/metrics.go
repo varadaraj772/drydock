@@ -35,10 +35,16 @@ type StatsSource interface {
 	Inspect(ctx context.Context, id string) (docker.ContainerInfo, error)
 }
 
+// RuntimeResolver selects the stats source for a project's assigned server.
+type RuntimeResolver interface {
+	ResolveStatsSource(ctx context.Context, serverID string) (StatsSource, error)
+}
+
 // Manager runs the bounded background metrics sampler.
 type Manager struct {
 	DB        *db.DB
 	Runtime   StatsSource
+	Nodes     RuntimeResolver
 	Logger    *slog.Logger
 	Interval  time.Duration
 	Retention time.Duration
@@ -99,7 +105,7 @@ func (m *Manager) Wait() {
 // SampleOnce records one sample per running active container and prunes rows
 // older than the retention window.
 func (m *Manager) SampleOnce(ctx context.Context) error {
-	if m == nil || m.DB == nil || m.Runtime == nil {
+	if m == nil || m.DB == nil || (m.Runtime == nil && m.Nodes == nil) {
 		return errors.New("metrics: database and runtime are required")
 	}
 	now := m.now()
@@ -122,7 +128,19 @@ func (m *Manager) SampleOnce(ctx context.Context) error {
 		if active.ContainerID == "" {
 			continue
 		}
-		info, err := m.Runtime.Inspect(ctx, active.ContainerID)
+		runtime := m.Runtime
+		if m.Nodes != nil {
+			resolved, err := m.Nodes.ResolveStatsSource(ctx, project.ServerID)
+			if err != nil {
+				m.Logger.Debug("metrics node lookup failed", "project", project.ID, "server", project.ServerID, "err", err)
+				continue
+			}
+			runtime = resolved
+		}
+		if runtime == nil {
+			continue
+		}
+		info, err := runtime.Inspect(ctx, active.ContainerID)
 		if err != nil {
 			if docker.IsNotFound(err) {
 				continue
@@ -133,7 +151,7 @@ func (m *Manager) SampleOnce(ctx context.Context) error {
 		if !info.Running || info.OOMKilled {
 			continue
 		}
-		stats, err := m.Runtime.Stats(ctx, active.ContainerID)
+		stats, err := runtime.Stats(ctx, active.ContainerID)
 		if err != nil {
 			if !docker.IsNotFound(err) {
 				m.Logger.Debug("metrics stats failed", "project", project.ID, "err", err)

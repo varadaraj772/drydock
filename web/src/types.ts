@@ -72,6 +72,7 @@ export interface Project {
   previous_healthy_image_ref?: string;
   previous_healthy_image_id?: string;
   previous_healthy_commit_sha?: string;
+  server_id?: string;
   build: BuildConfig;
   route?: RouteInfo;
   active_deployment?: Deployment;

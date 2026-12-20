@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestMigrationsFromV1 builds a genuine version 1 database, applies the v2
@@ -46,8 +47,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 9 {
-		t.Fatalf("schema version = %d, want 9", version)
+	if version != 10 {
+		t.Fatalf("schema version = %d, want 10", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -59,7 +60,7 @@ func TestMigrationsFromV1(t *testing.T) {
 	if _, err := database.GetUserByEmail(context.Background(), "missing@example.com"); err == nil {
 		t.Fatal("user lookup should fail on empty database")
 	}
-	for _, table := range []string{"services", "app_service_links", "backup_config", "backup_runs", "project_metrics"} {
+	for _, table := range []string{"services", "app_service_links", "backup_config", "backup_runs", "project_metrics", "servers"} {
 		var name string
 		if err := database.Writer().QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name); err != nil {
 			t.Fatalf("missing migration table %s: %v", table, err)
@@ -84,6 +85,8 @@ func TestMigrationsFromV1(t *testing.T) {
 			s3_force_path_style FROM backup_config LIMIT 1`,
 		`SELECT upload_status, upload_error, remote_key FROM backup_runs LIMIT 1`,
 		`SELECT volumes_json FROM project_build_configs LIMIT 1`,
+		`SELECT server_id FROM projects LIMIT 1`,
+		`SELECT id, name, mode, host, ssh_port, ssh_user, ssh_key_encrypted, agent_token_hash, status, last_seen_at, created_at FROM servers LIMIT 1`,
 	} {
 		if _, err := database.Writer().Exec(query); err != nil {
 			t.Fatalf("missing migration column for %q: %v", query, err)
@@ -133,8 +136,8 @@ func TestMigrationV7ToV8PreservesBackupConfig(t *testing.T) {
 	defer database.Close()
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 9 {
-		t.Fatalf("schema version = %d, %v; want 9", version, err)
+	if err != nil || version != 10 {
+		t.Fatalf("schema version = %d, %v; want 10", version, err)
 	}
 	cfg, err := database.GetBackupConfig(ctx)
 	if err != nil {
@@ -206,8 +209,8 @@ func TestMigrationV8ToV9PreservesBuildConfig(t *testing.T) {
 	defer database.Close()
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 9 {
-		t.Fatalf("schema version = %d, %v; want 9", version, err)
+	if err != nil || version != 10 {
+		t.Fatalf("schema version = %d, %v; want 10", version, err)
 	}
 	cfg, err := database.GetBuildConfig(ctx, "prj_legacy")
 	if err != nil {
@@ -227,5 +230,85 @@ func TestMigrationV8ToV9PreservesBuildConfig(t *testing.T) {
 	}
 	if len(reloaded.Volumes) != 2 || reloaded.Volumes[0] != "/data" || reloaded.Volumes[1] != "/config" {
 		t.Fatalf("reloaded volumes = %v", reloaded.Volumes)
+	}
+}
+
+// TestMigrationV9ToV10SeedsLocalServer builds a v9 database with a project,
+// upgrades it, and checks the seeded local node and project server backward
+// compatibility.
+func TestMigrationV9ToV10SeedsLocalServer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "drydock.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 9; i++ {
+		for _, stmt := range migrations[i] {
+			if _, err := raw.Exec(stmt); err != nil {
+				t.Fatalf("exec migration %d: %v", i+1, err)
+			}
+		}
+	}
+	if _, err := raw.Exec(`PRAGMA user_version = 9`); err != nil {
+		t.Fatal(err)
+	}
+	now := "2026-12-20T00:00:00Z"
+	if _, err := raw.Exec(`INSERT INTO projects (id, name, slug, repo_url, branch, repo_dir, created_at, updated_at)
+		VALUES ('prj_legacy', 'Legacy', 'legacy', '', 'main', '', ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	database, err := Open(context.Background(), Options{Path: path})
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	defer database.Close()
+	ctx := context.Background()
+	version, err := database.SchemaVersion(ctx)
+	if err != nil || version != 10 {
+		t.Fatalf("schema version = %d, %v; want 10", version, err)
+	}
+	local, err := database.GetServer(ctx, "local")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local.ID != "local" || local.Name != "local" || local.Mode != ServerModeLocal ||
+		local.Status != ServerStatusOnline || local.SSHPort != 22 || local.LastSeenAt.IsZero() {
+		t.Fatalf("seeded local server = %+v", local)
+	}
+	project, err := database.GetProject(ctx, "prj_legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.ServerID != "local" {
+		t.Fatalf("legacy project server_id = %q, want local", project.ServerID)
+	}
+	count, err := database.CountProjectsByServer(ctx, "local")
+	if err != nil || count != 1 {
+		t.Fatalf("local project count = %d err=%v", count, err)
+	}
+	remote := &Server{Name: "edge", Mode: ServerModeSSH, Host: "10.0.0.5", SSHUser: "root"}
+	if err := database.CreateServer(ctx, remote); err != nil {
+		t.Fatal(err)
+	}
+	project.ServerID = remote.ID
+	if err := database.UpdateProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	count, err = database.CountProjectsByServer(ctx, remote.ID)
+	if err != nil || count != 1 {
+		t.Fatalf("remote project count = %d err=%v", count, err)
+	}
+	if err := database.UpdateServerStatus(ctx, remote.ID, ServerStatusOnline, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := database.GetServer(ctx, remote.ID)
+	if err != nil || updated.Status != ServerStatusOnline || updated.LastSeenAt.IsZero() {
+		t.Fatalf("updated server = %+v err=%v", updated, err)
+	}
+	if err := database.DeleteServer(ctx, "local"); err == nil {
+		t.Fatal("deleted local server")
 	}
 }

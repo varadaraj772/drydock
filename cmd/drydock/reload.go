@@ -60,7 +60,10 @@ func reloadCmd(cfg config.Config, args []string) error {
 	}
 	defer dockerClient.Close()
 	caddyClient := caddy.New(cfg.CaddySocket)
+	nodeManager, nodeResolver, _ := newNodeStack(ctx, database, secretManager, dockerClient, caddyClient, slog.Default())
+	defer nodeManager.Close()
 	deployer := deploy.New(database, dockerClient, &deploy.CaddyProxy{Client: caddyClient}, deploy.Options{RootCtx: ctx})
+	deployer.Nodes = nodeResolver
 	notifier := notify.New(database, secretManager, nil, slog.Default())
 	notifier.SetRootContext(ctx)
 	pipe := pipeline.New(pipeline.Options{

@@ -29,6 +29,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/gc"
 	"github.com/varadaraj772/drydock/internal/github"
+	"github.com/varadaraj772/drydock/internal/node"
 	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/registry"
@@ -51,6 +52,7 @@ type Options struct {
 	Backups    *backup.Manager
 	GC         *gc.Collector
 	Templates  *templates.Service
+	Nodes      *node.Manager
 	Version    string
 	Logger     *slog.Logger
 
@@ -79,6 +81,7 @@ type Server struct {
 	backups     *backup.Manager
 	gc          *gc.Collector
 	templateSvc *templates.Service
+	nodes       *node.Manager
 	version     string
 	log         *slog.Logger
 	opts        Options
@@ -127,6 +130,7 @@ func New(opts Options) (*Server, error) {
 		notifier:   opts.Notifier,
 		backups:    opts.Backups,
 		gc:         opts.GC,
+		nodes:      opts.Nodes,
 		version:    opts.Version,
 		log:        opts.Logger,
 		opts:       opts,
@@ -208,8 +212,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.Handle("GET /api/auth/me", s.protect(s.handleMe))
 
+	mux.HandleFunc("GET /api/agent/connect", s.handleAgentConnect)
+
 	mux.Handle("GET /api/system/info", s.protect(s.handleSystemInfo))
 	mux.Handle("GET /api/system/doctor", s.admin(s.handleSystemDoctor))
+	mux.Handle("GET /api/servers", s.admin(s.handleListServers))
+	mux.Handle("POST /api/servers", s.admin(s.handleCreateServer))
+	mux.Handle("DELETE /api/servers/{id}", s.admin(s.handleDeleteServer))
 	mux.Handle("POST /api/system/prune", s.admin(s.handleSystemPrune))
 	mux.Handle("GET /api/services", s.admin(s.handleListServices))
 	mux.Handle("POST /api/services", s.admin(s.handleCreateService))

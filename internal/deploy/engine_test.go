@@ -359,6 +359,53 @@ func TestDeployMountsPersistentVolumes(t *testing.T) {
 	}
 }
 
+type fakeNodeResolver struct {
+	serverID string
+	runtime  deploy.Runtime
+	proxy    deploy.Proxy
+	err      error
+}
+
+func (f *fakeNodeResolver) ResolveNode(_ context.Context, serverID string) (deploy.Runtime, deploy.Proxy, error) {
+	f.serverID = serverID
+	return f.runtime, f.proxy, f.err
+}
+
+func TestDeployUsesNodeResolverForProjectServer(t *testing.T) {
+	d := newDB(t)
+	f := setupFixture(t, d, false)
+	project, err := d.GetProject(context.Background(), f.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.ServerID = "srv_remote"
+	if err := d.UpdateProject(context.Background(), project); err != nil {
+		t.Fatal(err)
+	}
+	rt := &fakeRuntime{}
+	px := &fakeProxy{}
+	resolver := &fakeNodeResolver{runtime: rt, proxy: px}
+	e := testEngine(d, rt, px, nil, fakeProber{})
+	e.Runtime = nil
+	e.Proxy = nil
+	e.Nodes = resolver
+	dep, err := e.Deploy(context.Background(), deploy.Request{
+		ProjectID: f.project.ID, DeploymentID: f.current.ID,
+	})
+	if err != nil {
+		t.Fatalf("deploy via resolver: %v", err)
+	}
+	if dep.Status != db.DeployActive || resolver.serverID != "srv_remote" {
+		t.Fatalf("deploy status=%s resolved server=%q", dep.Status, resolver.serverID)
+	}
+	if len(rt.removed) != 0 || len(px.swaps) != 0 {
+		// Fresh candidate without previous deployment still ensures a route.
+	}
+	if len(px.ensure) == 0 {
+		t.Fatalf("node proxy was not used: %+v", px)
+	}
+}
+
 func TestConfigReloadUsesLocalImageAndRecordsEvent(t *testing.T) {
 	d := newDB(t)
 	f := setupFixture(t, d, true)

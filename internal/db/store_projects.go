@@ -32,6 +32,7 @@ func (d *DB) CreateProject(ctx context.Context, name, slug, repoURL, branch, own
 		OwnerID:    ownerID,
 		AutoDeploy: true,
 		SourceType: SourceGit,
+		ServerID:   ServerModeLocal,
 		CreatedAt:  parseOrZero(now),
 		UpdatedAt:  parseOrZero(now),
 	}
@@ -72,7 +73,7 @@ const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_d
 	COALESCE(webhook_branch, ''), webhook_secret_enc,
 	source_type, image_ref, COALESCE(registry_id, ''),
 	previous_healthy_image_ref, previous_healthy_image_id, previous_healthy_commit_sha,
-	previous_healthy_config, created_at, updated_at`
+	previous_healthy_config, COALESCE(NULLIF(server_id, ''), 'local'), created_at, updated_at`
 
 // GetProject returns a project by ID.
 func (d *DB) GetProject(ctx context.Context, id string) (*Project, error) {
@@ -113,14 +114,17 @@ func (d *DB) UpdateProject(ctx context.Context, p *Project) error {
 	if p.SourceType == "" {
 		p.SourceType = SourceGit
 	}
+	if strings.TrimSpace(p.ServerID) == "" {
+		p.ServerID = ServerModeLocal
+	}
 	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET
 		name = ?, slug = ?, repo_url = ?, repo_full_name = ?, branch = ?,
 		installation_id = ?, auto_deploy = ?, webhook_branch = ?, webhook_secret_enc = ?,
-		source_type = ?, image_ref = ?, registry_id = ?, updated_at = ? WHERE id = ?`,
+		source_type = ?, image_ref = ?, registry_id = ?, server_id = ?, updated_at = ? WHERE id = ?`,
 		p.Name, p.Slug, p.RepoURL, p.RepoFullName, p.Branch,
 		nullableInt64(p.InstallationID), boolInt(p.AutoDeploy), p.WebhookBranch,
 		nullableBytes(p.WebhookSecretEnc), p.SourceType, p.ImageRef,
-		nullableString(p.RegistryID), now, p.ID)
+		nullableString(p.RegistryID), p.ServerID, now, p.ID)
 	if err != nil {
 		return fmt.Errorf("db: update project: %w", err)
 	}
@@ -440,7 +444,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 		&p.WebhookBranch, &p.WebhookSecretEnc,
 		&p.SourceType, &p.ImageRef, &p.RegistryID,
 		&p.PreviousHealthyImageRef, &p.PreviousHealthyImageID, &p.PreviousHealthyCommit,
-		&p.PreviousHealthyConfig, &created, &updated)
+		&p.PreviousHealthyConfig, &p.ServerID, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: project", ErrNotFound)
 	}

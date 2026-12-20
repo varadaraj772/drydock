@@ -312,6 +312,32 @@ var migrations = [][]string{
 	{
 		`ALTER TABLE project_build_configs ADD COLUMN volumes_json TEXT NOT NULL DEFAULT '[]'`,
 	},
+	// 10: multi-node servers, SSH/agent transports and project server assignment
+	{
+		`CREATE TABLE servers (
+			id                     TEXT PRIMARY KEY,
+			name                   TEXT NOT NULL UNIQUE,
+			mode                   TEXT NOT NULL,
+			host                   TEXT NOT NULL DEFAULT '',
+			ssh_port               INTEGER NOT NULL DEFAULT 22,
+			ssh_user               TEXT NOT NULL DEFAULT '',
+			ssh_key_encrypted      BLOB,
+			agent_token_hash       BLOB,
+			status                 TEXT NOT NULL DEFAULT 'pending',
+			last_seen_at           TEXT NOT NULL DEFAULT '',
+			created_at             TEXT NOT NULL,
+			ssh_known_hosts        TEXT NOT NULL DEFAULT '',
+			ssh_host_fingerprint   TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX servers_mode_idx ON servers(mode)`,
+		`CREATE INDEX servers_agent_token_idx ON servers(agent_token_hash)`,
+		`ALTER TABLE projects ADD COLUMN server_id TEXT NOT NULL DEFAULT 'local'`,
+		`INSERT INTO servers
+			(id, name, mode, host, ssh_port, ssh_user, status, last_seen_at, created_at)
+			VALUES ('local', 'local', 'local', '', 22, '', 'online',
+				strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+				strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

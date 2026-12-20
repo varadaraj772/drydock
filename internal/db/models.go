@@ -39,6 +39,36 @@ const (
 	ServiceMongoDB  = "mongodb"
 )
 
+// Multi-node server modes and statuses.
+const (
+	ServerModeLocal = "local"
+	ServerModeSSH   = "ssh"
+	ServerModeAgent = "agent"
+
+	ServerStatusPending = "pending"
+	ServerStatusOnline  = "online"
+	ServerStatusOffline = "offline"
+	ServerStatusError   = "error"
+)
+
+// Server is one managed Docker/Caddy node. Encrypted key material and the
+// agent token hash are never returned by API, CLI or MCP responses.
+type Server struct {
+	ID                 string
+	Name               string
+	Mode               string
+	Host               string
+	SSHPort            int
+	SSHUser            string
+	SSHKeyEnc          []byte
+	AgentTokenHash     []byte
+	Status             string
+	LastSeenAt         time.Time
+	CreatedAt          time.Time
+	SSHKnownHosts      string
+	SSHHostFingerprint string
+}
+
 // Service is an opt-in stateful database container managed outside the
 // blue/green application lifecycle.
 type Service struct {
@@ -138,6 +168,7 @@ type Project struct {
 	PreviousHealthyImageID  string
 	PreviousHealthyCommit   string
 	PreviousHealthyConfig   string
+	ServerID                string
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 }

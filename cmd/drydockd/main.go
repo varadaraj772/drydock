@@ -28,6 +28,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/gc"
 	"github.com/varadaraj772/drydock/internal/github"
 	"github.com/varadaraj772/drydock/internal/metrics"
+	"github.com/varadaraj772/drydock/internal/node"
 	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/registry"
@@ -169,6 +170,12 @@ func run() error {
 	}
 	dockerCancel()
 
+	localNode := node.NewLocalNode(db.ServerModeLocal, db.ServerModeLocal, dockerClient, caddyClient)
+	nodeManager := node.NewManager(node.Options{DB: database, Secrets: manager, RootCtx: ctx, Logger: logger})
+	nodeManager.Register(db.ServerModeLocal, localNode)
+	defer nodeManager.Close()
+	nodeResolver := node.NewResolver(nodeManager, localNode)
+
 	collector := gc.New(database, dockerClient, gc.Options{DataPath: cfg.DataDir, Retain: 3, Logger: logger})
 	serviceManager := addons.New(database, dockerClient, manager, logger)
 	backupManager := backup.New(database, serviceManager, cfg, logger)
@@ -177,6 +184,7 @@ func run() error {
 		return fmt.Errorf("backup config: %w", err)
 	}
 	metricsManager := metrics.New(database, dockerClient, logger)
+	metricsManager.Nodes = nodeResolver
 	if cfg.MetricsInterval > 0 {
 		metricsManager.Interval = cfg.MetricsInterval
 	}
@@ -190,6 +198,7 @@ func run() error {
 		StabilityWindow: *stability,
 		RootCtx:         ctx,
 	})
+	deployer.Nodes = nodeResolver
 	deployer.Pruner = gc.DeployPruner{Collector: collector}
 
 	githubAPI := os.Getenv("DRYDOCK_GITHUB_API")
@@ -222,6 +231,7 @@ func run() error {
 		Notifier:       notifier,
 		Backups:        backupManager,
 		GC:             collector,
+		Nodes:          nodeManager,
 		Version:        buildinfo.Version,
 		Logger:         logger,
 		SetupToken:     cfg.SetupToken,
@@ -287,6 +297,7 @@ func run() error {
 	backupManager.Wait()
 	metricsManager.Wait()
 	notifier.Close()
+	_ = nodeManager.Close()
 	caddyClient.CloseIdleConnections()
 	return nil
 }

@@ -118,6 +118,7 @@ type projectDTO struct {
 	PreviousHealthyImageRef  string         `json:"previous_healthy_image_ref,omitempty"`
 	PreviousHealthyImageID   string         `json:"previous_healthy_image_id,omitempty"`
 	PreviousHealthyCommitSHA string         `json:"previous_healthy_commit_sha,omitempty"`
+	ServerID                 string         `json:"server_id"`
 	Build                    buildDTO       `json:"build"`
 	Route                    *routeDTO      `json:"route,omitempty"`
 	Active                   *deploymentDTO `json:"active_deployment,omitempty"`
@@ -128,6 +129,13 @@ type projectDTO struct {
 func sourceType(value string) string {
 	if value == "" {
 		return db.SourceGit
+	}
+	return value
+}
+
+func serverIDOrLocal(value string) string {
+	if value == "" {
+		return db.ServerModeLocal
 	}
 	return value
 }
@@ -145,6 +153,7 @@ func projectDTOFrom(p *db.Project, build *db.BuildConfig, route *db.Route, activ
 		PreviousHealthyImageRef:  p.PreviousHealthyImageRef,
 		PreviousHealthyImageID:   p.PreviousHealthyImageID,
 		PreviousHealthyCommitSHA: p.PreviousHealthyCommit,
+		ServerID:                 serverIDOrLocal(p.ServerID),
 		Build:                    buildDTOFrom(build), Route: routeDTOFrom(route),
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 	}

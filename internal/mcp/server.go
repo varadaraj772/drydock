@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/caddy"
@@ -209,6 +210,8 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (callResult,
 		value, err = s.prunePreview(ctx, args)
 	case "list_templates":
 		value, err = s.listTemplates()
+	case "list_servers":
+		value, err = s.listServers(ctx)
 	default:
 		return callResult{}, fmt.Errorf("unknown tool %q", params.Name)
 	}
@@ -609,6 +612,29 @@ func (s *Server) prunePreview(ctx context.Context, raw json.RawMessage) (any, er
 	return report, nil
 }
 
+func (s *Server) listServers(ctx context.Context) (any, error) {
+	if s.deps.DB == nil {
+		return nil, errors.New("database is not configured")
+	}
+	servers, err := s.deps.DB.ListServers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]map[string]any, 0, len(servers))
+	for i := range servers {
+		server := &servers[i]
+		entry := map[string]any{
+			"id": server.ID, "name": server.Name, "mode": server.Mode,
+			"status": server.Status,
+		}
+		if !server.LastSeenAt.IsZero() {
+			entry["last_seen_at"] = server.LastSeenAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, entry)
+	}
+	return map[string]any{"servers": out}, nil
+}
+
 func (s *Server) listTemplates() (any, error) {
 	list, err := templates.All()
 	if err != nil {
@@ -688,5 +714,6 @@ func tools() []tool {
 			"include_build_cache": map[string]any{"type": "boolean", "description": "Include unused BuildKit cache in the reclaimable estimate."},
 		})},
 		{Name: "list_templates", Description: "List the embedded one-click application templates with images, ports, resource caps, volumes, env defaults and required add-ons. Read-only.", InputSchema: object(map[string]any{})},
+		{Name: "list_servers", Description: "List managed Docker and Caddy nodes with name, mode, status and last-seen timestamp. Secrets and tokens are never returned.", InputSchema: object(map[string]any{})},
 	}
 }

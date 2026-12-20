@@ -25,6 +25,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/docker"
 	diag "github.com/varadaraj772/drydock/internal/doctor"
+	"github.com/varadaraj772/drydock/internal/node"
 	"github.com/varadaraj772/drydock/internal/prune"
 	"github.com/varadaraj772/drydock/internal/secrets"
 	"github.com/varadaraj772/drydock/internal/state"
@@ -51,7 +52,10 @@ Commands:
   prune      Safely prune dangling Docker images and optional build cache
   reload     Reload config and secrets on the active local image
   rollback   Redeploy the last healthy image without rebuilding
+  deploy     Deploy an existing project, optionally on another server
   deploy-image  Deploy a prebuilt OCI image to a project
+  server     Manage local, SSH and outbound agent nodes
+  agent      Run the outbound worker tunnel for agent nodes
   template   List, inspect or deploy embedded one-click app templates
   domain     Check DNS, ports, Caddy and TLS for a domain
   import     Preview or apply a Docker Compose file
@@ -73,6 +77,14 @@ Backup commands:
   drydock backup test-s3                 Test the configured S3 bucket connection
   drydock backup pull KEY|latest [--out PATH]  Download a remote backup object
 
+Server commands:
+  drydock server add <name> --ssh user@host [--port 22] [--key ~/.ssh/id_ed25519]
+  drydock server add <name> --agent
+  drydock server list [--json]
+  drydock server remove <name>
+  drydock agent --join <token> --control-plane <url>
+  drydock deploy PROJECT [--server <name>]
+
 Template commands:
   drydock template list [--json]
   drydock template show <id> [--json]
@@ -81,6 +93,7 @@ Template commands:
 Prune flags:
   --dry-run             Report reclaimable Docker space without deleting anything
   --include-build-cache Also prune unused BuildKit build cache
+  --server NAME         Target server name or ID (default local)
 
 Restore flags:
   --in PATH           TOML source, or - for stdin
@@ -127,8 +140,14 @@ func run(args []string) error {
 		return reloadCmd(cfg, rest)
 	case "rollback":
 		return rollbackCmd(cfg, rest)
+	case "deploy":
+		return deployCmd(cfg, rest)
 	case "deploy-image":
 		return deployImageCmd(cfg, rest)
+	case "server":
+		return serverCmd(cfg, rest)
+	case "agent":
+		return agentCmd(cfg, rest)
 	case "template":
 		return templateCmd(cfg, rest)
 	case "domain":
@@ -504,7 +523,9 @@ func pruneCmd(cfg config.Config, args []string) error {
 	fs.SetOutput(os.Stderr)
 	dryRun := fs.Bool("dry-run", false, "report reclaimable Docker bytes without deleting anything")
 	includeCache := fs.Bool("include-build-cache", false, "also prune unused BuildKit build cache")
+	serverName := fs.String("server", db.ServerModeLocal, "target server name or ID")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
+	fs.StringVar(&cfg.MasterKeyPath, "master-key", cfg.MasterKeyPath, "AES master key path")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -521,13 +542,50 @@ func pruneCmd(cfg config.Config, args []string) error {
 		return err
 	}
 	defer database.Close()
-	dockerClient, err := docker.New()
-	if err != nil {
-		return err
-	}
-	defer dockerClient.Close()
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	report, err := prune.Run(ctx, database, prune.NewDockerRuntime(dockerClient), prune.Options{
+	target := strings.TrimSpace(*serverName)
+	var pruneRuntime prune.Runtime
+	var dockerClient *docker.Client
+	var remoteNodeManager *node.Manager
+	if target == "" || target == db.ServerModeLocal {
+		dockerClient, err = docker.New()
+		if err != nil {
+			return err
+		}
+		defer dockerClient.Close()
+		pruneRuntime = prune.NewDockerRuntime(dockerClient)
+	} else {
+		serverID, err := resolveServerIDCLI(ctx, database, target)
+		if err != nil {
+			return err
+		}
+		server, err := database.GetServer(ctx, serverID)
+		if err != nil {
+			return err
+		}
+		var secretManager *secrets.Manager
+		if server.Mode == db.ServerModeSSH {
+			cipher, err := loadCipher(cfg.MasterKeyPath)
+			if err != nil {
+				return err
+			}
+			secretManager = secrets.New(database, cipher)
+		}
+		remoteNodeManager = node.NewManager(node.Options{
+			DB: database, Secrets: secretManager, RootCtx: ctx, Logger: logger,
+		})
+		defer remoteNodeManager.Close()
+		nodeClient, err := remoteNodeManager.Get(ctx, serverID)
+		if err != nil {
+			return err
+		}
+		remoteDocker, err := docker.NewFromHTTPClient(nodeClient.DockerHTTPClient())
+		if err != nil {
+			return err
+		}
+		pruneRuntime = prune.NewDockerRuntime(remoteDocker)
+	}
+	report, err := prune.Run(ctx, database, pruneRuntime, prune.Options{
 		DryRun: *dryRun, IncludeBuildCache: *includeCache, Logger: logger,
 	})
 	if *dryRun {

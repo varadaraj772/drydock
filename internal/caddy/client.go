@@ -104,12 +104,21 @@ func New(socket string, opts ...Option) *Client {
 		DisableCompression:    true,
 		ForceAttemptHTTP2:     false,
 	}
+	httpClient := &http.Client{Transport: tr, Timeout: 5 * time.Second}
+	c := NewWithHTTPClient(httpClient, opts...)
+	c.socket = socket
+	return c
+}
+
+// NewWithHTTPClient creates a client using an existing HTTP client, such as
+// an SSH or agent tunnel transport. The client still targets the Caddy Admin
+// API paths and never opens a TCP listener or admin port.
+func NewWithHTTPClient(httpClient *http.Client, opts ...Option) *Client {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 5 * time.Second}
+	}
 	c := &Client{
-		http: &http.Client{
-			Transport: tr,
-			Timeout:   5 * time.Second,
-		},
-		socket: socket,
+		http:   httpClient,
 		server: DefaultServerName,
 		retry:  8,
 	}
@@ -117,6 +126,14 @@ func New(socket string, opts ...Option) *Client {
 		opt(c)
 	}
 	return c
+}
+
+// HTTPClient returns the underlying HTTP client used for Admin API requests.
+func (c *Client) HTTPClient() *http.Client {
+	if c == nil {
+		return nil
+	}
+	return c.http
 }
 
 // SocketPath reports the admin socket in use.

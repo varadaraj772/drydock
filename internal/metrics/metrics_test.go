@@ -102,6 +102,57 @@ func TestSampleOnceAndSummary(t *testing.T) {
 	}
 }
 
+type fakeStatsResolver struct {
+	serverID string
+	source   metrics.StatsSource
+}
+
+func (f *fakeStatsResolver) ResolveStatsSource(_ context.Context, serverID string) (metrics.StatsSource, error) {
+	f.serverID = serverID
+	return f.source, nil
+}
+
+func TestSampleUsesNodeResolverForRemoteProject(t *testing.T) {
+	ctx := context.Background()
+	d, err := db.Open(ctx, db.Options{Path: filepath.Join(t.TempDir(), "drydock.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	project, err := d.CreateProject(ctx, "Remote Metrics", "remote-metrics", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.ServerID = "srv_remote"
+	if err := d.UpdateProject(ctx, project); err != nil {
+		t.Fatal(err)
+	}
+	dep := &db.Deployment{ProjectID: project.ID, Status: db.DeployActive, ContainerID: "ctr_remote"}
+	if err := d.CreateDeployment(ctx, dep); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeStatsResolver{source: fakeStats{
+		info:  docker.ContainerInfo{ID: "ctr_remote", Running: true},
+		stats: docker.ContainerStats{CPUPercent: 7.5, MemoryRSSBytes: 32 << 20, MemoryLimitBytes: 128 << 20},
+	}}
+	manager := metrics.New(d, nil, nil)
+	manager.Nodes = resolver
+	manager.Now = func() time.Time { return time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) }
+	if err := manager.SampleOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if resolver.serverID != "srv_remote" {
+		t.Fatalf("resolver server = %q, want srv_remote", resolver.serverID)
+	}
+	report, err := metrics.Query(ctx, d, project.ID, "1h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Summary.SampleCount != 1 || report.Summary.CPUAvg != 7.5 {
+		t.Fatalf("remote metrics report = %+v", report.Summary)
+	}
+}
+
 func TestParseWindow(t *testing.T) {
 	if d, label, err := metrics.ParseWindow(""); err != nil || d != time.Hour || label != "1h" {
 		t.Fatalf("default window = %v, %q, %v", d, label, err)
