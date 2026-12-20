@@ -12,8 +12,22 @@ semantic versioning for release tags.
   Coolify parsers report environment key names only with values redacted,
   check `cap_add` against `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`,
   and keep blocking `errors` separate from non-blocking `warnings`. Dry-run
-  previews never mutate SQLite, Docker or Caddy; `--apply` is not implemented
-  for `--from` yet.
+  previews never mutate SQLite, Docker or Caddy.
+- Validated import apply through `drydock import --from
+  <compose|dokku|coolify> <path> --apply --server <name> [--daemon-url <url>]
+  [--skip-existing] [--json]`. `--server` defaults to `local`; `--daemon-url`
+  falls back to `DRYDOCK_DAEMON_URL` or `DRYDOCK_LISTEN`. Apply rejects
+  blocking plan errors, empty Dokku directories, services missing both image
+  and build context, and duplicate or existing project slugs unless
+  `--skip-existing` is passed.
+- Apply creates validated project records through the running daemon API using
+  an ephemeral admin session removed after success, failure, timeout or
+  cancellation, leaving the SQLite `sessions` table at 0. It preserves
+  allowlisted `cap_add`, rolls back failed partial creates through
+  `DELETE /api/projects/{id}`, and keeps secret environment values out of
+  stdout, stderr and JSON summaries.
+- `v0.3.2` remains the latest tagged release; the `--apply` and
+  `--skip-existing` workflow is currently on `main` and unreleased.
 
 ## v0.3.2
 

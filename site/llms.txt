@@ -1,11 +1,14 @@
 # Drydock
 
-> Drydock is an open-source (MIT) lightweight self-hosted PaaS and Docker deployment daemon written in Go. One static binary coordinates Docker and Caddy over Unix sockets, stores state in SQLite, and provides zero-downtime blue/green deploys, automatic rollback, optional SSH and outbound yamux agent workers, a stdio MCP server and read-only dry-run importers for Compose, Dokku and Coolify. It targets low-RAM VPS servers running Debian or Ubuntu (amd64 or arm64).
+> Drydock is an open-source (MIT) lightweight self-hosted PaaS and Docker deployment daemon written in Go. One static binary coordinates Docker and Caddy over Unix sockets, stores state in SQLite, and provides zero-downtime blue/green deploys, automatic rollback, optional SSH and outbound yamux agent workers, a stdio MCP server plus dry-run previews and daemon-API apply for Compose, Dokku and Coolify migrations. It targets low-RAM VPS servers running Debian or Ubuntu (amd64 or arm64).
 
 ## Current release and main additions
 
-- Current release tag: `v0.3.2`. It includes the daemon-routed `drydock prune --server <agent>` fix, live agent session lookup and short-lived admin session cleanup.
-- Merged on main: read-only `drydock import --from <compose|dokku|coolify> <path> --dry-run [--json]`. Dry-run previews never mutate SQLite, Docker or Caddy, report environment key names only with values redacted, check `cap_add` against `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`, and keep blocking `errors` separate from non-blocking `warnings`. `--apply` is not implemented for `--from` yet.
+- Latest tagged release: `v0.3.2`. It includes the daemon-routed `drydock prune --server <agent>` fix, live agent session lookup and short-lived admin session cleanup.
+- Unreleased on main: read-only `drydock import --from <compose|dokku|coolify> <path> --dry-run [--json]` and validated `--apply --server <name> [--daemon-url <url>] [--skip-existing] [--json]`. `--apply` and `--skip-existing` are currently on main and are not part of the v0.3.2 tag.
+- Dry-run previews never mutate SQLite, Docker or Caddy, report environment key names only with values redacted, check `cap_add` against `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`, and keep blocking `errors` separate from non-blocking `warnings`.
+- Apply routes validated projects through the running daemon API using `--server` (default `local`) and `--daemon-url` with `DRYDOCK_DAEMON_URL` or `DRYDOCK_LISTEN` fallback. Preflight rejects blocking plan errors, empty Dokku directories, services missing both image and build context, and duplicate or existing project slugs unless `--skip-existing` is passed.
+- Apply uses an ephemeral admin session removed after success, failure, timeout or cancellation so the SQLite `sessions` table returns to 0, preserves allowlisted `cap_add`, rolls back partial creates through `DELETE /api/projects/{id}`, and keeps secret environment values out of stdout, stderr and JSON summaries.
 - Architecture: one Go binary, SQLite in WAL mode (schema v11), Caddy reverse proxy over its Unix admin socket, Docker Engine over its Unix socket, outbound `yamux` agent workers over TLS/WebSocket, and a stdio MCP server with fifteen redacted tools.
 - No Docker Swarm, Kubernetes, or external Postgres/Redis control plane is required.
 
@@ -27,8 +30,9 @@ curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/i
 ```sh
 drydock doctor --json
 drydock import --from compose compose.yml --dry-run --json
-drydock import --from dokku /path/to/dokku/app --dry-run --json
-drydock import --from coolify coolify-export.json --dry-run --json
+drydock import --from compose compose.yml --apply --server local --json
+drydock import --from dokku /path/to/dokku/app --apply --server local --skip-existing
+drydock import --from coolify coolify-export.json --apply --server local --daemon-url http://localhost:8080 --json
 drydock import compose.yml --apply --domain-suffix apps.example.com
 drydock prune --server <agent> --dry-run
 drydock reload <project>
@@ -42,7 +46,7 @@ drydock mcp
 
 - [Landing page](https://drydock.varada.me/): overview, quickstart, comparison and FAQ
 - [Documentation](https://drydock.varada.me/docs/): install, deploys, backups, security, imports and MCP guides
-- [Import and migration previews](https://drydock.varada.me/docs/compose-import/): Compose apply plus read-only Compose, Dokku and Coolify dry-run previews
+- [Import and migration previews](https://drydock.varada.me/docs/compose-import/): read-only Compose, Dokku and Coolify dry-run previews plus validated daemon-API apply (unreleased on main)
 - [Fair comparison](https://drydock.varada.me/compare/self-hosted-paas/): Drydock, Coolify, Dokploy, Dokku and CapRover positioning
 - [Benchmarks](https://github.com/varadaraj772/drydock/blob/main/docs/BENCHMARKS.md): measured single-node footprint, lifecycle and scope
 - [GitHub repository](https://github.com/varadaraj772/drydock): source, issues and releases

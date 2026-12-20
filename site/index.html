@@ -83,7 +83,7 @@
       "mainEntity": [
         {
           "@type": "Question",
-          "name": "### How much RAM does Drydock use?",
+          "name": "How much RAM does Drydock use?",
           "acceptedAnswer": {
             "@type": "Answer",
             "text": "Drydock uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 VPS, with zero OOM kills during the benchmark."
@@ -94,7 +94,7 @@
           "name": "How do you migrate from Docker Compose, Dokku, or Coolify?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Run drydock import --from compose|dokku|coolify <path> --dry-run to preview a normalized migration plan. The preview is read-only, redacts environment values, separates errors from warnings and checks cap_add against an allowlist; add --json for JSON output. Applying --from imports is not implemented yet."
+            "text": "Run drydock import --from compose|dokku|coolify <path> --dry-run to preview a normalized migration plan, or add --apply to create validated project records through the running daemon API. --apply is unreleased on main while v0.3.2 remains the latest tagged release. Dry-run previews are read-only, redact environment values, separate errors from warnings and check cap_add against an allowlist; add --json for JSON output, --server NAME to target a node defaulting to local and --skip-existing to skip existing or duplicate slugs."
           }
         },
         {
@@ -134,7 +134,7 @@
           "name": "Does Drydock support Docker Compose?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Yes. drydock import previews and applies Docker Compose files, and drydock import --from compose <path> --dry-run provides a read-only normalized preview. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git."
+            "text": "Yes. drydock import previews and applies Docker Compose files, and drydock import --from compose <path> --dry-run provides a read-only normalized preview while --apply creates validated projects through the daemon API. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git."
           }
         },
         {
@@ -841,14 +841,14 @@
       </div>
     </section>
 
-    <!-- Read-only Import Previews -->
+    <!-- Import Previews and Apply -->
     <section id="imports" class="mt-24 border-t border-zinc-800/80 pt-16">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Read-Only Migration Previews</p>
-          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Preview Compose, Dokku and Coolify migrations before touching state.</h2>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Migration Previews &amp; Apply</p>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Preview Compose, Dokku and Coolify migrations, then apply validated projects.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Zero SQLite, Docker or Caddy mutation &middot; --json supported</p>
+        <p class="text-xs text-zinc-500">Latest tagged release: v0.3.2 &middot; --apply and --skip-existing are on main (unreleased)</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -857,17 +857,20 @@
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from compose compose.yml --dry-run --json</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from dokku /path/to/dokku/app --dry-run --json</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from coolify coolify-export.json --dry-run --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from compose compose.yml --apply --server local --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from dokku /path/to/dokku/app --apply --server local --skip-existing</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from coolify coolify-export.json --apply --server local --daemon-url http://localhost:8080 --json</div>
           </div>
           <p class="mt-4 text-xs text-zinc-500 leading-relaxed">
-            The Docker Compose dry-run importer reads services, images, build fields, env key names, volumes, ports, limits and cap_add. Dokku export directories or files provide domains, env key names and volume hints. Coolify JSON or YAML exports provide domains, image or embedded Compose fields, env key names and managed database entries. <code class="font-mono text-zinc-300">--apply</code> is not implemented for <code class="font-mono text-zinc-300">--from</code> yet, and omitting <code class="font-mono text-zinc-300">--dry-run</code> exits non-zero with guidance.
+            Use <code class="font-mono text-zinc-300">--from &lt;compose|dokku|coolify&gt; &lt;path&gt;</code> for read-only <code class="font-mono text-zinc-300">--dry-run</code> previews or validated <code class="font-mono text-zinc-300">--apply</code>. Dry-run previews never open SQLite or mutate Docker or Caddy, report environment key names only with values redacted, separate blocking errors from warnings and check <code class="font-mono text-zinc-300">cap_add</code> against <code class="font-mono text-zinc-300">CHOWN</code>, <code class="font-mono text-zinc-300">NET_BIND_SERVICE</code>, <code class="font-mono text-zinc-300">SETGID</code> and <code class="font-mono text-zinc-300">SETUID</code>. Apply routes validated projects through the running daemon API using <code class="font-mono text-zinc-300">--server</code> (default <code class="font-mono text-zinc-300">local</code>), optional <code class="font-mono text-zinc-300">--daemon-url</code> with <code class="font-mono text-zinc-300">DRYDOCK_DAEMON_URL</code> or <code class="font-mono text-zinc-300">DRYDOCK_LISTEN</code> fallback, and <code class="font-mono text-zinc-300">--json</code> for a machine-readable summary. v0.3.2 remains the latest tagged release; apply is currently on main and unreleased.
           </p>
         </div>
         <div class="lg:col-span-5 bg-[#111215] border border-zinc-800 rounded-lg p-5 space-y-3 text-xs text-zinc-400 leading-relaxed">
-          <p><strong class="text-zinc-200">Zero mutation:</strong> dry-run previews never open SQLite or modify Docker containers, networks or Caddy routes.</p>
-          <p><strong class="text-zinc-200">Secret redaction:</strong> only environment key names are reported; values such as passwords, API tokens and JWT secrets never appear in human or JSON output.</p>
-          <p><strong class="text-zinc-200">cap_add allowlist:</strong> only CHOWN, NET_BIND_SERVICE, SETGID and SETUID are accepted; unsupported capabilities and privileged services become warnings.</p>
-          <p><strong class="text-zinc-200">Separate errors and warnings:</strong> blocking errors produce a non-zero exit code while non-blocking migration notes remain in the warnings list.</p>
-          <p><a href="/docs/compose-import/" class="text-amber-300 hover:underline">Read the import and dry-run guide</a></p>
+          <p><strong class="text-zinc-200">Dry-run zero mutation:</strong> previews never open SQLite or modify Docker containers, networks or Caddy routes.</p>
+          <p><strong class="text-zinc-200">Apply preconditions:</strong> rejects blocking plan errors, empty Dokku directories, services missing both image and build context, and duplicate or existing slugs unless <code class="font-mono text-zinc-300">--skip-existing</code> is passed.</p>
+          <p><strong class="text-zinc-200">Session and rollback safety:</strong> apply uses an ephemeral admin session that is removed after success, failure, timeout or cancellation so the SQLite <code class="font-mono text-zinc-300">sessions</code> table returns to 0. Failed partial creates roll back through <code class="font-mono text-zinc-300">DELETE /api/projects/{id}</code>.</p>
+          <p><strong class="text-zinc-200">Allowlist and secret redaction:</strong> apply preserves allowlisted <code class="font-mono text-zinc-300">cap_add</code> and keeps secret environment values out of stdout, stderr and JSON summaries; summaries include key names only.</p>
+          <p><a href="/docs/compose-import/" class="text-amber-300 hover:underline">Read the import and apply guide</a></p>
         </div>
       </div>
     </section>
@@ -1088,7 +1091,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
 
       <div class="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">### How much RAM does Drydock use?</h3>
+          <h3 class="text-sm font-medium text-zinc-100">How much RAM does Drydock use?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
             Drydock uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 VPS, with zero OOM kills during the benchmark.
           </p>
@@ -1096,7 +1099,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">How do you migrate from Docker Compose, Dokku, or Coolify?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Run <code class="font-mono text-zinc-300">drydock import --from compose|dokku|coolify &lt;path&gt; --dry-run</code> to preview a normalized migration plan. The preview is read-only, redacts environment values, separates errors from warnings and checks <code class="font-mono text-zinc-300">cap_add</code> against an allowlist; add <code class="font-mono text-zinc-300">--json</code> for JSON output. Applying <code class="font-mono text-zinc-300">--from</code> imports is not implemented yet.
+            Run <code class="font-mono text-zinc-300">drydock import --from compose|dokku|coolify &lt;path&gt; --dry-run</code> to preview a normalized migration plan, or add <code class="font-mono text-zinc-300">--apply</code> to create validated project records through the running daemon API. <code class="font-mono text-zinc-300">--apply</code> is unreleased on main while v0.3.2 remains the latest tagged release. Dry-run previews are read-only, redact environment values, separate errors from warnings and check <code class="font-mono text-zinc-300">cap_add</code> against an allowlist; add <code class="font-mono text-zinc-300">--json</code> for JSON output, <code class="font-mono text-zinc-300">--server NAME</code> to target a node defaulting to local and <code class="font-mono text-zinc-300">--skip-existing</code> to skip existing or duplicate slugs.
           </p>
         </article>
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
@@ -1126,7 +1129,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">Does Drydock support Docker Compose?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Yes. <code class="font-mono text-zinc-300">drydock import</code> previews and applies Docker Compose files, and <code class="font-mono text-zinc-300">drydock import --from compose &lt;path&gt; --dry-run</code> provides a read-only normalized preview. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git.
+            Yes. <code class="font-mono text-zinc-300">drydock import</code> previews and applies Docker Compose files, and <code class="font-mono text-zinc-300">drydock import --from compose &lt;path&gt; --dry-run</code> provides a read-only normalized preview while <code class="font-mono text-zinc-300">--apply</code> creates validated projects through the daemon API. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git.
           </p>
         </article>
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
