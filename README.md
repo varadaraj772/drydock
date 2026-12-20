@@ -1,29 +1,37 @@
 # Drydock
 
-[![CI](https://github.com/varadaraj772/drydock/actions/workflows/ci.yml/badge.svg)](https://github.com/varadaraj772/drydock/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/varadaraj772/drydock)](https://github.com/varadaraj772/drydock/releases)
-[![Go version](https://img.shields.io/github/go-mod/go-version/varadaraj772/drydock)](go.mod)
-[![License: MIT](https://img.shields.io/github/license/varadaraj772/drydock)](LICENSE)
+<a href="https://github.com/varadaraj772/drydock/actions/workflows/ci.yml"><img src="https://github.com/varadaraj772/drydock/actions/workflows/ci.yml/badge.svg" width="90" height="20" alt="CI workflow status"></a>
+<a href="https://github.com/varadaraj772/drydock/releases"><img src="https://img.shields.io/github/v/release/varadaraj772/drydock" width="94" height="20" alt="Latest release"></a>
+<a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/varadaraj772/drydock" width="78" height="20" alt="Go module version"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/varadaraj772/drydock" width="78" height="20" alt="MIT license"></a>
 
 **[Website](https://drydock.varada.me)** · [Releases](https://github.com/varadaraj772/drydock/releases) · [Changelog](CHANGELOG.md) · [Security](docs/SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Sponsors
 
-<p><a href="https://thelemail.com/" target="_blank" rel="noopener"><img src="https://thelemail.com/apple-touch-icon.png" width="18" height="18" alt="Thelemail" /> <strong>Thelemail</strong></a> sponsors email hosting for Drydock.</p>
+<p><a href="https://thelemail.com/" target="_blank" rel="noopener"><img src="https://thelemail.com/apple-touch-icon.png" width="18" height="18" alt="Thelemail logo" /> <strong>Thelemail</strong></a> sponsors email hosting for Drydock.</p>
 
 ---
 
 ## About Drydock
 
-Drydock is a lightweight, single-binary, self-hosted PaaS for one server. It
-builds applications from a Git repository or deploys a prebuilt OCI image, runs
-them in hardened Docker containers, routes traffic through Caddy, and gives you
-a dashboard for releases, logs, rollback, optional database services and
-outbound notifications.
+Drydock is a lightweight, single-binary, self-hosted PaaS and Docker deployment
+daemon for one server. It builds applications from a Git repository or deploys
+a prebuilt OCI image, runs them in hardened Docker containers, routes traffic
+through Caddy, and gives you a dashboard for releases, logs, rollback, optional
+database services and outbound notifications.
 
-The daemon is one static Go binary with the React dashboard embedded. There is
-no Postgres, Redis, Node, PHP or JVM runtime on the host. The measured idle
-memory footprint is about 19 MB.
+The daemon is one static Go binary with the React dashboard embedded and SQLite
+in WAL mode. There is no Docker Swarm, Kubernetes, or external Postgres, Redis,
+Node, PHP or JVM control plane to run on the host. On a redacted 955 MiB Ubuntu
+24.04 VPS (`vps-955mb-bench`), the single-node idle footprint measured about
+17.5 MiB VmRSS with about 17.8 MiB peak VmRSS and zero OOM kills.
+
+Drydock is a practical Coolify alternative, Dokploy alternative and Dokku
+alternative when low-RAM VPS deployment, a predictable Go daemon and a small
+SQLite deployment tool matter more than multi-service control-plane sprawl. It
+also includes a stdio MCP deployment server and read-only dry-run importers for
+Docker Compose, Dokku and Coolify migrations.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
@@ -35,7 +43,8 @@ are also supported.
 
 ## Why Drydock
 
-- **Small:** one static binary, embedded dashboard, SQLite in WAL mode.
+- **Small:** one static binary, embedded dashboard, SQLite in WAL mode, about
+  17.5 MiB idle VmRSS on a 955 MiB VPS.
 - **Fast:** Caddy handles proxying and TLS, updates are atomic, and blue/green
   releases keep the old container alive until the new one is stable.
 - **Zero runtime dependencies:** no external database, message queue, Node,
@@ -49,15 +58,36 @@ are also supported.
   checks and a stdio MCP server.
 - **Flexible:** Git builds, remote CI, prebuilt registry images and Compose
   import, with optional Postgres, Redis and MongoDB add-ons.
+- **Migration-safe:** read-only dry-run importers for Compose, Dokku and
+  Coolify inputs report environment key names only, check `cap_add` against an
+  allowlist and separate blocking `errors` from non-blocking `warnings`.
+
+## Compare at a glance
+
+| Project | Core stack | Control-plane storage | Focus |
+| --- | --- | --- | --- |
+| **Drydock** | One static Go binary with embedded dashboard | SQLite in WAL mode | Low-RAM single-node self-hosted PaaS with optional SSH and outbound agent workers |
+| Coolify | Laravel/PHP application services | PostgreSQL and Redis services | Broad self-hosted PaaS platform with many integrations and deployment options |
+| Dokploy | Node.js application services | PostgreSQL service | All-in-one self-hosted PaaS with a web UI and application lifecycle features |
+| Dokku | Bash and plugin stack on the host | Host files and plugin data | Git-push PaaS built around Docker, buildpacks and plugins |
+
+All four are open-source projects with different tradeoffs. Check each project's
+current documentation for supported features and resource requirements; the
+table is a positioning summary, not a benchmark of competitors. Details are on
+the [comparison page](https://drydock.varada.me/compare/self-hosted-paas/).
 
 ## Benchmark snapshot
 
-Real v0.3.1 run on a redacted 955 MiB Ubuntu 24.04 VPS (`vps-955mb-bench`,
-schema v11, Docker 29.10.2, Caddy 2.11.9):
+Real v0.3.1 single-node run on a redacted 955 MiB Ubuntu 24.04 VPS
+(`vps-955mb-bench`, schema v11, Docker 29.10.2, Caddy 2.11.9). Current release
+v0.3.2 adds the daemon-routed `drydock prune --server <agent>` fix and
+short-lived session cleanup.
 
 | Metric | Measured |
 | --- | ---: |
-| `drydockd` idle / peak RSS | 15.1 MiB / 16.6 MiB |
+| `drydockd` idle VmRSS | ~17.5 MiB |
+| `drydockd` peak VmRSS (VmHWM) | ~17.8 MiB |
+| OOM kills | 0 |
 | `uptime-kuma` template deploy with `cap_add` | 48.3s |
 | Config-only reload | 39.6s |
 | Crash rollback | 3.4s |
@@ -65,9 +95,13 @@ schema v11, Docker 29.10.2, Caddy 2.11.9):
 | `drydock prune --server local --dry-run` | 0.073s |
 | Failed template cleanup / same-slug redeploy | 6.5s / 36.4s |
 
-See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full memory, swap, disk,
-lifecycle and MCP redaction results. `go test -race` and `npm run build` were
-run locally, not on the benchmark host.
+Verification scope: single-node mode has been verified live on the 955 MiB
+Ubuntu 24.04 VPS with zero OOM kills. `mode="agent"` has been verified on local
+loopback; a real second-VPS cross-host SSH/WAN test is still pending.
+
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for memory, swap, disk, lifecycle
+and MCP redaction results. `go test -race` and `npm run build` were run locally,
+not on the benchmark host.
 
 ## Requirements
 
@@ -89,10 +123,10 @@ run locally, not on the benchmark host.
    Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.3.0 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.3.2 sudo -E sh scripts/install.sh
    ```
 
-2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
+2. Open the printed `http://<server-host>:8080/setup?token=...` URL and create
    the administrator account.
 
 3. Open **GitHub**, create the prefilled GitHub App, install it on your
@@ -117,7 +151,7 @@ Prebuilt image example:
 drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
 ```
 
-Compose preview and import:
+Compose preview and import, plus read-only dry-run migration preview:
 
 ```sh
 drydock import compose.yml
@@ -135,12 +169,12 @@ Caddy :80/:443  <--- TLS, host routes, automatic certificates
    |  Unix admin socket /run/caddy/admin.sock, mode 0660
    v
 drydockd
-   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v10
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v11
    |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
    |-- NodeClient transports: local default, pooled SSH, outbound agent
    |-- Docker Engine SDK over /var/run/docker.sock
    |     |-- per-project bridge network drydock_net_<project_id>
-   |     |-- hardened candidate container on 127.0.0.1:<ephemeral>
+   |     |-- hardened candidate container on a loopback ephemeral port
    |     |-- readiness probe, blue/green upstream swap, stability window
    |     |-- optional database add-ons on drydock-internal
    |-- build pipeline
@@ -153,16 +187,18 @@ drydockd
    |-- registry credentials for authenticated image pulls
    |-- outbound notification targets
    |-- embedded React dashboard and SSE log stream
-   |-- stdio MCP server and Compose importer
+   |-- stdio MCP server, Compose import and read-only dry-run previews
 ```
 
-Schema v10 adds the `servers` table, seeds the default `local` server row and
-adds `projects.server_id` defaulting to `local`. Schema v9 added
-`project_build_configs.volumes_json` for persistent application volume mounts;
-v8 extended `backup_config` and `backup_runs` with encrypted off-site S3
-settings and upload tracking. Opening an older database applies the
-forward-only migrations automatically. Existing projects, routes, deployments,
-scheduled backups and secrets are preserved.
+Schema v11 adds `project_build_configs.cap_add_json` and
+`projects.template_initial_pending` for allowlisted template capabilities and
+failed initial deploy cleanup. Schema v10 added the `servers` table, seeded the
+default `local` server row and added `projects.server_id` defaulting to
+`local`. Schema v9 added `project_build_configs.volumes_json` for persistent
+application volume mounts; v8 extended `backup_config` and `backup_runs` with
+encrypted off-site S3 settings and upload tracking. Opening an older database
+applies the forward-only migrations automatically. Existing projects, routes,
+deployments, scheduled backups and secrets are preserved.
 
 ## One-click app templates
 
@@ -178,9 +214,12 @@ Drydock embeds five curated single-node presets in the binary:
 
 Each JSON template is bundled with `go:embed` and fetched from no remote
 source at runtime. It defines its image, port, health path, memory, CPU, PID
-caps, persistent container paths, environment defaults and required add-ons.
-Values such as `{{secret:32}}` are generated with `crypto/rand` on deploy,
-encrypted at rest and included in the redaction index. Deploying a template
+caps, persistent container paths, environment defaults, required add-ons and an
+optional `cap_add` allowlist. Templates keep `CapDrop: ["ALL"]` by default and
+may add only `CHOWN`, `NET_BIND_SERVICE`, `SETGID` or `SETUID`; `uptime-kuma`
+declares `CHOWN`, `SETGID` and `SETUID`. Values such as `{{secret:32}}` are
+generated with `crypto/rand` on deploy, encrypted at rest and included in the
+redaction index. Deploying a template
 creates the project, route, encrypted environment variables and any required
 database add-on link, then triggers the standard image deployment pipeline.
 Existing compatible add-ons are reused; Umami provisions and links a
@@ -216,16 +255,21 @@ the same API.
 ## Optional multi-node servers
 
 Drydock ships with one local node and keeps the single-node default near the
-19 MB idle RAM target. Optional remote nodes use the same `NodeClient` transport
-interface in `internal/node` with `local`, `ssh` and `agent` modes. Projects
-carry `server_id` (default `local`), and deploy, reload, rollback,
+17.5 MiB idle VmRSS target. Optional remote nodes use the same `NodeClient`
+transport interface in `internal/node` with `local`, `ssh` and `agent` modes.
+Projects carry `server_id` (default `local`), and deploy, reload, rollback,
 deploy-image, server-scoped prune and the metrics sampler resolve the assigned
 node through the node manager.
+
+Verification scope: single-node mode has been verified live on a 955 MiB Ubuntu
+24.04 VPS with zero OOM kills. `mode="agent"` has been verified on local
+loopback, including connected and offline prune behavior. A real second-VPS
+cross-host SSH/WAN test is still pending.
 
 ### SSH nodes
 
 ```sh
-drydock server add edge --ssh deploy@10.0.0.5 --port 22 \
+drydock server add edge --ssh deploy@edge.example.com --port 22 \
   --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
 drydock server list --json
 drydock deploy my-app --server edge
@@ -264,6 +308,16 @@ offline.
 `drydock server add --ssh` and `--agent` use the same server table and API.
 `drydock server remove <name>` refuses to delete a server while projects are
 still assigned and reports how many must be reassigned or deleted first.
+
+For outbound agent nodes, `drydock prune --server <agent>` routes through the
+running daemon API using `--daemon-url`, `DRYDOCK_DAEMON_URL` or
+`DRYDOCK_LISTEN` so it can use the live agent session. The daemon resolves the
+agent through its live session registry, scopes image protection to that
+server and uses the daemon's authenticated admin route. The CLI creates a
+short-lived admin session and removes it after success, non-2xx responses,
+timeouts and cancellation. A disconnected agent exits non-zero with
+`agent node <name> is offline`; stale sessions are unregistered and marked
+offline. `local` and `ssh` prune behavior stays direct and unchanged.
 
 ```http
 GET /api/servers
@@ -474,10 +528,13 @@ containers are protected. Persistent named volumes are never touched.
 ```sh
 drydock prune --dry-run --include-build-cache
 drydock prune --include-build-cache
+drydock prune --server edge-agent --dry-run
 ```
 
 Dry runs report reclaimable bytes and make no mutating Docker requests. Real
-runs report reclaimed bytes. The same maintenance is available through:
+runs report reclaimed bytes. For `--server <agent>`, the CLI routes through the
+running daemon API as described in the multi-node section; `local` and `ssh`
+targets use the direct client path. The same maintenance is available through:
 
 ```http
 POST /api/system/prune
@@ -592,7 +649,7 @@ deploy:
 ```sh
 drydock domain check app.example.com
 drydock domain check app.example.com --json
-drydock domain check app.example.com --expect-ip 203.0.113.10 --expect-ip 2001:db8::10
+drydock domain check app.example.com --expect-ip <expected-ipv4> --expect-ip <expected-ipv6>
 ```
 
 The report compares A/AAAA answers with expected host addresses, probes ports
@@ -602,7 +659,7 @@ hostname validity and chain validity.
 API equivalent:
 
 ```http
-GET /api/domains/check?domain=app.example.com&expected_ips=203.0.113.10
+GET /api/domains/check?domain=app.example.com&expected_ips=<expected-ip>
 ```
 
 ## MCP server
@@ -615,7 +672,7 @@ network listener.
 drydock mcp --db /var/lib/drydock/drydock.db --master-key /etc/drydock/master.key
 ```
 
-Tools:
+The stdio server exposes fifteen tools:
 
 - `doctor`
 - `list_projects`
@@ -654,8 +711,9 @@ images are classified as database add-ons. Environment values are imported as
 encrypted project variables and are not shown in the preview.
 
 Normalized read-only previews are available for Compose, Dokku and Coolify
-inputs. These previews never mutate SQLite, Docker or Caddy, and `--apply` is
-not implemented for `--from` yet:
+inputs. These previews never mutate SQLite, Docker or Caddy. `--apply` is not
+implemented for `--from` yet, and omitting `--dry-run` or supplying `--apply`
+exits non-zero with guidance:
 
 ```sh
 drydock import --from compose compose.yml --dry-run --json
@@ -663,9 +721,15 @@ drydock import --from dokku /path/to/dokku/app --dry-run --json
 drydock import --from coolify coolify-export.json --dry-run --json
 ```
 
-The normalized plan separates blocking `errors` from non-blocking `warnings`,
-reports environment key names only with values redacted, and warns about
-unsupported capabilities, privileged services and unsupported Coolify add-ons.
+The Compose parser reads YAML services, images, build settings, env key names,
+volumes, ports, limits and `cap_add`. The Dokku parser reads export directories
+or files for domains, env key names and volume hints. The Coolify parser reads
+JSON or YAML exports for domains, image or embedded Compose fields, env key
+names and managed database entries. The normalized plan separates blocking
+`errors` from non-blocking `warnings`, reports environment key names only with
+values redacted, checks `cap_add` against the allowlist `CHOWN`,
+`NET_BIND_SERVICE`, `SETGID` and `SETUID`, and warns about unsupported
+capabilities, privileged services and unsupported Coolify add-ons.
 
 API equivalents:
 
@@ -712,7 +776,7 @@ drydock help                       Show help
 Common examples:
 
 ```sh
-drydock serve --listen 127.0.0.1:8080 --db /var/lib/drydock/drydock.db
+drydock serve --listen localhost:8080 --db /var/lib/drydock/drydock.db
 drydock serve --health-timeout 90s --health-interval 2s --stability-window 45s
 drydock doctor
 drydock doctor --json
@@ -720,7 +784,7 @@ drydock reload my-app
 drydock rollback my-app
 drydock deploy my-app --server edge
 drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
-drydock server add edge --ssh deploy@10.0.0.5 --port 22 --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
+drydock server add edge --ssh deploy@edge.example.com --port 22 --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
 drydock server add edge-agent --agent
 drydock server list --json
 drydock agent --join <token> --control-plane https://drydock.example.com
@@ -728,6 +792,8 @@ drydock template deploy umami --name analytics --domain stats.example.com
 drydock template deploy umami --name analytics --dry-run
 drydock domain check app.example.com --json
 drydock import compose.yml --apply
+drydock import --from coolify coolify-export.json --dry-run --json
+drydock prune --server edge-agent --dry-run
 drydock backup --out /var/lib/drydock/drydock-backup.db
 drydock backup list
 drydock backup prune --keep 7
@@ -737,7 +803,7 @@ drydock prune --dry-run --include-build-cache
 drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.3.0
+drydock upgrade --version v0.3.2
 drydock upgrade --no-restart
 ```
 
@@ -859,6 +925,8 @@ Installer-only variables:
   branch filter instead of the instance-wide GitHub App secret.
 - MCP responses are redacted and never expose environment values, passwords or
   webhook URLs.
+- Read-only import previews report environment key names only and never open
+  SQLite, Docker or Caddy during a dry run.
 
 See [docs/SECURITY.md](docs/SECURITY.md) for the threat model, residual risks
 and vulnerability reporting instructions.
@@ -900,12 +968,63 @@ The installer and self-upgrade command consume those assets directly.
 Release material:
 
 - [Changelog](CHANGELOG.md)
+- [v0.3.2 release notes](docs/RELEASE_v0.3.2.md)
 - [v0.3.1 release notes](docs/RELEASE_v0.3.1.md)
 - [v0.3.0 release notes](docs/RELEASE_v0.3.0.md)
 - [v0.2.4 release notes](docs/RELEASE_v0.2.4.md)
 - [v0.1.0 release notes](docs/RELEASE_v0.1.0.md)
 - [Benchmarks](docs/BENCHMARKS.md)
 - [VPS smoke test](docs/VPS_SMOKE_TEST.md)
+
+## FAQ
+
+### How much RAM does Drydock use?
+
+Drydock uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 VPS, with zero OOM kills during the benchmark.
+
+### How do you migrate from Docker Compose, Dokku, or Coolify?
+
+Run `drydock import --from compose|dokku|coolify <path> --dry-run` to preview a normalized migration plan. The preview is read-only, redacts environment values, separates errors from warnings and checks `cap_add` against an allowlist; add `--json` for JSON output. Applying `--from` imports is not implemented yet.
+
+### Does Drydock require Docker Swarm or Postgres?
+
+No. Drydock is one Go binary with SQLite in WAL mode that coordinates Docker and Caddy over Unix sockets. It does not require Docker Swarm, Kubernetes, or an external Postgres or Redis control plane.
+
+### How does agent pruning work?
+
+`drydock prune --server <agent>` routes through the running daemon API so it can use the live agent session. The daemon scopes image protection to that node, and the CLI removes its short-lived admin session after success, non-2xx responses, timeouts, or cancellation; an offline agent exits non-zero with a clear error.
+
+### What happens to running apps if drydockd restarts or upgrades?
+
+Running containers and Caddy reverse-proxy routes stay online. `drydockd` is an out-of-band control plane and does not sit in the live HTTP request path, so a daemon restart or upgrade does not stop application traffic.
+
+### How does Caddy routing work without rewriting the Caddyfile?
+
+Caddy runs with its Admin API on a local Unix socket. Drydock updates the route configuration as JSON with guarded upstream changes, so routes and TLS are managed without editing or reloading a Caddyfile.
+
+### Does Drydock support Docker Compose?
+
+Yes. `drydock import` previews and applies Docker Compose files, and `drydock import --from compose <path> --dry-run` provides a read-only normalized preview. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git.
+
+### Can Drydock deploy an existing container image?
+
+Yes. `drydock deploy-image` runs a prebuilt OCI image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project.
+
+### How does Drydock store secrets?
+
+Environment variables and credentials are encrypted at rest with AES-256-GCM using a local master key, injected into container memory only when needed, and redacted from build and runtime log streams before persistence or SSE broadcast. Read-only import previews report environment key names only.
+
+### Can AI agents manage Drydock through MCP?
+
+Yes. `drydock mcp` starts a stdio Model Context Protocol server with fifteen tools over JSON-RPC 2.0, with secrets redacted from results, so MCP-compatible AI assistants can inspect and operate deployments.
+
+### What are the system requirements for Drydock?
+
+Debian or Ubuntu on amd64 or arm64 with root access, ports 80 and 443 available, and a DNS record for each app hostname. The installer sets up Docker Engine, Caddy and the systemd service if they are missing.
+
+### What are the limitations of Drydock?
+
+Drydock runs one control plane with no built-in high-availability database; optional SSH and outbound agent workers extend Docker and Caddy workers rather than the SQLite control plane. Database add-ons are single-node containers, and GitHub flows need a publicly reachable HTTPS panel domain for webhooks.
 
 ## Limitations
 
@@ -923,6 +1042,9 @@ Release material:
 - GitHub flows require a publicly reachable HTTPS panel domain for webhooks.
 - Compose import records local build contexts but deploys source from Git.
   Connect a repository before deploying a build-only service.
+- Read-only `--from` importers are preview-only until `--apply` is implemented.
+- `mode="agent"` has been verified on local loopback; a real second-VPS
+  cross-host SSH/WAN test is still pending.
 
 ## Available on
 
@@ -930,7 +1052,7 @@ Release material:
   <img src="https://peerpush.com/p/drydock-krau/badge.png" alt="Drydock on PeerPush" width="230" height="65" loading="lazy" style="width: 230px; height: auto;" />
 </a>
 <a href="https://opensourcealternative.dev/" target="_blank" rel="noopener">
-  <img src="https://opensourcealternative.dev/badges/listed.svg" alt="Listed on Open Source Alternative" loading="lazy" />
+  <img src="https://opensourcealternative.dev/badges/listed.svg" width="219" height="20" alt="Drydock listed on Open Source Alternative" loading="lazy" />
 </a>
 
 ## License

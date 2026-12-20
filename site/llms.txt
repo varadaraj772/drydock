@@ -1,37 +1,54 @@
 # Drydock
 
-> Drydock is an open-source (MIT) self-hosted PaaS written in Go. One control plane single static binary coordinates Docker and Caddy over Unix sockets to build from Git or deploy prebuilt images with zero-downtime blue/green releases, automatic rollback and AES-256-GCM encrypted secrets. Optional SSH and outbound agent workers extend Docker and Caddy to additional hosts while the local default stays near 19 MB idle RAM. It targets Debian or Ubuntu (amd64 or arm64), such as a small VPS.
+> Drydock is an open-source (MIT) lightweight self-hosted PaaS and Docker deployment daemon written in Go. One static binary coordinates Docker and Caddy over Unix sockets, stores state in SQLite, and provides zero-downtime blue/green deploys, automatic rollback, optional SSH and outbound yamux agent workers, a stdio MCP server and read-only dry-run importers for Compose, Dokku and Coolify. It targets low-RAM VPS servers running Debian or Ubuntu (amd64 or arm64).
 
-Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for a single control plane with optional worker nodes. It is not a multi-control-plane cluster manager.
+## Current release and main additions
 
-## Key facts
+- Current release tag: `v0.3.2`. It includes the daemon-routed `drydock prune --server <agent>` fix, live agent session lookup and short-lived admin session cleanup.
+- Merged on main: read-only `drydock import --from <compose|dokku|coolify> <path> --dry-run [--json]`. Dry-run previews never mutate SQLite, Docker or Caddy, report environment key names only with values redacted, check `cap_add` against `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`, and keep blocking `errors` separate from non-blocking `warnings`. `--apply` is not implemented for `--from` yet.
+- Architecture: one Go binary, SQLite in WAL mode (schema v11), Caddy reverse proxy over its Unix admin socket, Docker Engine over its Unix socket, outbound `yamux` agent workers over TLS/WebSocket, and a stdio MCP server with fifteen redacted tools.
+- No Docker Swarm, Kubernetes, or external Postgres/Redis control plane is required.
 
-- Single static Go binary with the React dashboard embedded; SQLite (WAL) storage; no Postgres, Redis, Node, PHP or JVM on the host.
-- Docker Engine and Caddy are the only host services. Caddy is driven through its Admin API on a Unix socket; no Caddyfile editing.
-- Blue/green deploys: readiness probe, atomic upstream swap, 30-second stability window, automatic rollback on crash, OOM or restart loop.
-- Deploy sources: Git builds (Dockerfile or Railpack), remote CI through GitHub Actions, prebuilt OCI images, Compose import.
-- Optional PostgreSQL, Redis and MongoDB add-ons with encrypted credentials and named volumes.
-- Secrets encrypted at rest with AES-256-GCM; log redaction before storage; per-project webhook secrets.
-- Embedded one-click app templates (`uptime-kuma`, `pocketbase`, `umami`, `vaultwarden`, `n8n`) bundled with `go:embed`; encrypted environment defaults, persistent named volumes (`volumes_json`), optional database add-on reuse or PostgreSQL provisioning and standard blue/green image deploys.
-- Optional multi-node `NodeClient` transports: pooled SSH Unix-socket tunnels with known_hosts/fingerprint verification and AES-256-GCM encrypted keys, plus outbound WebSocket/yamux `drydock agent` workers with SHA-256 hashed join tokens and strict Docker/Caddy socket allowlisting (schema v10).
-- Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments, including read-only prune preview, template listing and server listing with keys and tokens redacted.
-- Config-only zero-downtime reload (`drydock reload`), built-in scheduled backups with encrypted S3 off-site uploads and retention pruning, safe Docker image/build-cache pruning, and bounded 24-hour CPU/RSS and crash timelines.
-- License: MIT. Current release: v0.3.0.
+## Verified benchmark and scope
+
+- Single-node mode was verified live on a redacted 955 MiB Ubuntu 24.04 VPS (`vps-955mb-bench`): about 17.5 MiB idle VmRSS, about 17.8 MiB peak VmRSS (VmHWM) and zero OOM kills.
+- `mode="agent"` was verified on local loopback, including connected and offline prune behavior and temporary admin session cleanup.
+- A real second-VPS cross-host SSH/WAN test is still pending.
+- Benchmark measurements were collected on v0.3.1; v0.3.2 adds the agent prune routing fix.
 
 ## Install
 
-`curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh`
+```sh
+curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
+```
 
-## Links
+## Commands
 
-- [Landing page](https://drydock.varada.me/): overview, quickstart, comparison, FAQ
-- [Full text version for LLMs](https://drydock.varada.me/llms-full.txt): consolidated documentation
-- [GitHub repository](https://github.com/varadaraj772/drydock): source code, README and issues
-- [README](https://github.com/varadaraj772/drydock/blob/main/README.md): architecture, CLI, API and configuration
-- [Changelog](https://github.com/varadaraj772/drydock/blob/main/CHANGELOG.md): release history
-- [Releases](https://github.com/varadaraj772/drydock/releases): binaries and checksums
-- [Security policy](https://github.com/varadaraj772/drydock/blob/main/docs/SECURITY.md)
+```sh
+drydock doctor --json
+drydock import --from compose compose.yml --dry-run --json
+drydock import --from dokku /path/to/dokku/app --dry-run --json
+drydock import --from coolify coolify-export.json --dry-run --json
+drydock import compose.yml --apply --domain-suffix apps.example.com
+drydock prune --server <agent> --dry-run
+drydock reload <project>
+drydock rollback <project>
+drydock backup --out /var/lib/drydock/drydock-backup.db
+drydock backup list
+drydock mcp
+```
 
-## Optional
+## Canonical links
 
-- [VPS smoke test](https://github.com/varadaraj772/drydock/blob/main/docs/VPS_SMOKE_TEST.md): end-to-end verification on a fresh server
+- [Landing page](https://drydock.varada.me/): overview, quickstart, comparison and FAQ
+- [Documentation](https://drydock.varada.me/docs/): install, deploys, backups, security, imports and MCP guides
+- [Import and migration previews](https://drydock.varada.me/docs/compose-import/): Compose apply plus read-only Compose, Dokku and Coolify dry-run previews
+- [Fair comparison](https://drydock.varada.me/compare/self-hosted-paas/): Drydock, Coolify, Dokploy, Dokku and CapRover positioning
+- [Benchmarks](https://github.com/varadaraj772/drydock/blob/main/docs/BENCHMARKS.md): measured single-node footprint, lifecycle and scope
+- [GitHub repository](https://github.com/varadaraj772/drydock): source, issues and releases
+- [README](https://github.com/varadaraj772/drydock/blob/main/README.md): architecture, CLI, API, FAQ and configuration
+- [Releases](https://github.com/varadaraj772/drydock/releases): binaries, checksums and release notes
+- [v0.3.2 release notes](https://github.com/varadaraj772/drydock/releases/tag/v0.3.2): agent prune routing and session cleanup
+- [Security policy](https://github.com/varadaraj772/drydock/blob/main/docs/SECURITY.md): threat model and reporting
+- [Full text for LLMs](https://drydock.varada.me/llms-full.txt): consolidated README and changelog
+- [Sitemap](https://drydock.varada.me/sitemap.xml): indexed pages

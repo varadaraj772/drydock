@@ -88,7 +88,9 @@ Restrict host access and keep Docker patched.
 - Administrative routes for GitHub, registries, notifications, Compose import,
   domain checks, garbage collection, server management, backup configuration
   and state restore are restricted to administrators. Template listing and
-  deployment require an authenticated session.
+  deployment require an authenticated session. Server-targeted prune through
+  the daemon API stays admin-only, and the CLI removes its short-lived admin
+  session after use.
 - `GET /api/agent/connect` requires a valid Bearer join token whose SHA-256
   hash matches an agent-mode `servers` row. Missing, malformed and invalid
   tokens are rejected before WebSocket upgrade.
@@ -110,6 +112,12 @@ Restrict host access and keep Docker patched.
   decrypted at container creation and injected through `container.Config.Env`.
 - The dashboard returns environment key names only. Raw values are never
   serialised into API responses.
+- Read-only `drydock import --from <compose|dokku|coolify> <path> --dry-run`
+  previews report environment key names only, never values. They do not open
+  SQLite, Docker or Caddy and cannot mutate runtime state. Blocking `errors`
+  and non-blocking `warnings` are emitted separately, and `cap_add` entries are
+  checked against the allowlist `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and
+  `SETUID`.
 
 ## Log redaction
 
@@ -136,7 +144,7 @@ Each project receives a dedicated Docker bridge network named
 - set `SecurityOpt: ["no-new-privileges"]`
 - receive explicit memory, memory-swap and NanoCPU limits
 - receive an optional PID limit when `pids_limit` is configured
-- publish an ephemeral port only on `127.0.0.1`
+- publish an ephemeral port only on the loopback interface
 - disable automatic restart so crashes are visible to the deploy supervisor
 - carry managed-by, project and deployment labels
 
@@ -207,18 +215,21 @@ unless `--delete-volume` or `--force` is supplied.
   mode `0700`, snapshot files with mode `0600`, and retention only prunes
   timestamped Drydock backup files.
 - Backup metadata, retention settings, encrypted S3 credentials and upload
-  status live in SQLite tables `backup_config` and `backup_runs` (schema v10).
-  S3 access and secret keys are sealed with the master key and included in the
-  redaction index.
-- Multi-node metadata lives in the `servers` table (schema v10), with the
-  default `local` row seeded and `projects.server_id` defaulting to `local`.
-  SSH private keys are AES-256-GCM sealed in `servers.ssh_key_encrypted` and
-  agent join token hashes are stored in `servers.agent_token_hash`.
+  status live in SQLite tables `backup_config` and `backup_runs` (schema v10,
+  present in schema v11). S3 access and secret keys are sealed with the master
+  key and included in the redaction index.
+- Multi-node metadata lives in the `servers` table (schema v10, present in
+  schema v11), with the default `local` row seeded and `projects.server_id`
+  defaulting to `local`. SSH private keys are AES-256-GCM sealed in
+  `servers.ssh_key_encrypted` and agent join token hashes are stored in
+  `servers.agent_token_hash`.
 - One-click templates store generated secrets as encrypted project environment
   variables that join the redaction index. Template containers mount only
   deterministic named volumes derived from project ID and declared container
-  path, persisted in `project_build_configs.volumes_json` (schema v9, still
-  present in schema v10).
+  path, persisted in `project_build_configs.volumes_json` (schema v9, present
+  in schema v11). Schema v11 adds `project_build_configs.cap_add_json` with the
+  capability allowlist and `projects.template_initial_pending` for failed
+  initial deploy cleanup.
 - `drydock prune` removes only dangling images and optional unused build cache.
   Active deployment images, rollback checkpoints, add-on images and container
   images are protected, and persistent named volumes are never removed.

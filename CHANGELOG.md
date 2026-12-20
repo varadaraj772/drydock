@@ -3,6 +3,44 @@
 All notable changes to Drydock are documented here. The project follows
 semantic versioning for release tags.
 
+## Unreleased
+
+### Added
+
+- Read-only normalized import previews through `drydock import --from
+  <compose|dokku|coolify> <path> --dry-run [--json]`. Compose, Dokku and
+  Coolify parsers report environment key names only with values redacted,
+  check `cap_add` against `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and `SETUID`,
+  and keep blocking `errors` separate from non-blocking `warnings`. Dry-run
+  previews never mutate SQLite, Docker or Caddy; `--apply` is not implemented
+  for `--from` yet.
+
+## v0.3.2
+
+### Fixed
+
+- Routed CLI `drydock prune --server <agent>` through the running daemon API so
+  live agent sessions are used for dry-run previews and execution. Server
+  resolution uses the daemon's live session registry, scopes image protection
+  to the target server and returns HTTP 503 with
+  `agent node <name> is offline` for disconnected agents.
+- Added a short-lived admin session for agent prune requests that is removed
+  after success, non-2xx responses, timeouts and cancellation. `local` and
+  `ssh` prune behavior remains unchanged.
+
+## v0.3.1
+
+### Fixed
+
+- Corrected installer checksum lookup for release asset names and normalized
+  Caddy admin socket permissions on reloads.
+- Added `caddy.socket.access` to `drydock doctor`.
+- Added the template `cap_add` allowlist (`CHOWN`, `NET_BIND_SERVICE`,
+  `SETGID`, `SETUID`) and failed initial template deployment cleanup.
+- Corrected MCP `list_templates` redaction so non-secret defaults stay visible
+  and secret placeholders are redacted.
+- Rejected unexpected positional arguments for `drydock backup`.
+
 ## v0.3.0
 
 Schema v10 adds the `servers` table, seeds the default `local` node and adds

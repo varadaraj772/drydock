@@ -75,7 +75,9 @@ noted here only for migration clarity.
 
 ## Live verification
 
-Verified on `139.84.156.81` running Ubuntu 24.04, 955 MiB RAM, schema v11:
+Verified on the redacted 955 MiB Ubuntu 24.04 benchmark host
+(`vps-955mb-bench`, schema v11). The consolidated benchmark summary records
+about 17.5 MiB idle VmRSS, about 17.8 MiB peak VmRSS and zero OOM kills:
 
 - Installer checksum verification succeeded for `drydock-linux-amd64` and
   `drydockd-linux-amd64` with no "no SHA-256 checksum configured" error.

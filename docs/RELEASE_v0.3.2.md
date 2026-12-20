@@ -43,3 +43,10 @@ agent sessions can be used safely for both dry-run previews and execution.
   - Disconnected `agent-loop`: exited `1` with
     `agent node agent-loop is offline`.
   - No temporary CLI admin session remained in SQLite.
+
+## Verification scope
+
+Single-node benchmark data was collected on the redacted 955 MiB Ubuntu 24.04
+VPS (`vps-955mb-bench`) with about 17.5 MiB idle VmRSS, about 17.8 MiB peak
+VmRSS and zero OOM kills. The v0.3.2 agent prune re-check ran on local
+loopback; a real second-VPS cross-host SSH/WAN test is still pending.

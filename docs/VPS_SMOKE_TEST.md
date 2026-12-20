@@ -50,7 +50,7 @@ Expected:
 Check the health endpoint:
 
 ```sh
-curl -fsS http://127.0.0.1:8080/healthz
+curl -fsS http://localhost:8080/healthz
 ```
 
 Expected JSON includes `"status":"ok"` and `"database":"ok"`.
@@ -60,7 +60,7 @@ Expected JSON includes `"status":"ok"` and `"database":"ok"`.
 Open the one-time setup URL printed by the installer:
 
 ```text
-http://<VPS_IP>:8080/setup?token=<token>
+http://<server-host>:8080/setup?token=<token>
 ```
 
 Create the administrator account. Enter the real panel domain, for example
@@ -177,8 +177,8 @@ sudo head -40 /tmp/drydock-smoke.toml
 
 Confirm:
 
-- doctor reports the database, master key, Caddy socket, Docker socket and data
-  directory as healthy or expected
+- doctor reports the database, master key, Caddy socket, `caddy.socket.access`,
+  Docker socket and data directory as healthy or expected, with schema v11
 - the TOML contains project, build and route topology
 - the TOML does not contain environment values, GitHub PEM material or webhook
   secrets
@@ -198,9 +198,9 @@ Wait for both services, then confirm:
 - existing projects and deployments are present
 - the active route still serves the application
 - Caddy routes survive the restart
-- `curl -fsS http://127.0.0.1:8080/healthz` still reports healthy
+- `curl -fsS http://localhost:8080/healthz` still reports healthy
 
-## 10. Verify v0.2 operational surfaces
+## 10. Verify CLI, domain, import and add-on surfaces
 
 Run the CLI checks:
 
@@ -210,15 +210,17 @@ sudo drydock backup --out /tmp/drydock-smoke.db
 sudo drydock domain check drydock.example.com --json
 printf 'services:\n  web:\n    image: nginx:1.27\n    ports: ["8080:80"]\n' > /tmp/drydock-compose.yml
 sudo drydock import /tmp/drydock-compose.yml --json
+sudo drydock import --from compose /tmp/drydock-compose.yml --dry-run --json
 ```
 
 Confirm:
 
-- doctor reports Docker, Caddy, SQLite, master key and data directory checks
+- doctor reports Docker, Caddy, SQLite, master key, `caddy.socket.access` and data directory checks
 - the SQLite snapshot exists with mode `600`
 - the domain report includes DNS, ports, Caddy and TLS fields
 - the Compose preview lists the application and does not print environment values
 - `drydock import` defaults to a dry run and requires `--apply` to create state
+- `drydock import --from compose ... --dry-run --json` returns a normalized plan with separate `errors` and `warnings` arrays and makes no state changes
 
 Verify optional database services:
 
@@ -254,7 +256,7 @@ Confirm the response lists the fifteen tools, including `reload_project`,
 `get_project_metrics`, `prune_preview`, `list_templates` and `list_servers`,
 and does not contain secret values.
 
-## 11. Verify v0.2.2 operations
+## 11. Verify config reload, scheduled backups, S3 and metrics
 
 Verify config-only reload:
 
@@ -289,7 +291,7 @@ Verify metrics and crash timelines:
 4. Call MCP `get_project_metrics` and confirm the response is redacted and
    returns summary statistics plus recent crash and rollback events.
 
-## 12. Verify v0.2.4 template operations
+## 12. Verify embedded templates and cap_add allowlist
 
 Verify embedded templates and dry-run previews:
 
@@ -305,7 +307,9 @@ Confirm:
 - the list returns the five embedded templates `uptime-kuma`, `pocketbase`,
   `umami`, `vaultwarden` and `n8n` with no remote fetch
 - `show` displays the image, port, health path, resource caps, volumes,
-  required add-ons and environment defaults
+  required add-ons, environment defaults and allowlisted `cap_add` values
+- template `cap_add` accepts only `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and
+  `SETUID`, while `CapDrop: ["ALL"]` remains the default
 - `--dry-run` prints the preview and creates no project, encrypted env, route,
   add-on or deployment
 - `umami` previews `postgres` in `required_addons` and `APP_SECRET` in
@@ -336,9 +340,9 @@ Verify Umami add-on provisioning and secret encryption:
    and the dashboard Templates view shows resource caps, volumes, add-ons,
    encrypted environment defaults and the deploy form.
 
-## 13. Verify v0.3.0 multi-node operations
+## 13. Verify multi-node operations
 
-Verify the schema v10 default local node:
+Verify the schema v11 default local node and preserved migrations:
 
 ```sh
 sudo drydock server list --json
@@ -353,9 +357,9 @@ never return SSH keys, raw agent tokens or token hashes.
 Verify an SSH node with a remote Docker and Caddy Unix socket host:
 
 ```sh
-sudo drydock server add edge --ssh deploy@203.0.113.20 --port 22 \
+sudo drydock server add edge --ssh deploy@edge.example.com --port 22 \
   --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
-sudo drydock server add edge-fp --ssh deploy@203.0.113.20 \
+sudo drydock server add edge-fp --ssh deploy@edge.example.com \
   --key ~/.ssh/id_ed25519 --fingerprint SHA256:...
 sudo drydock server list
 ```
@@ -417,7 +421,55 @@ and key/token fields are absent from all read responses. Call MCP
 `list_servers` and confirm it returns node name, mode, status and last-seen
 timestamp only.
 
-## 14. Cleanup
+## 14. Verify read-only import previews and v0.3.2 agent prune
+
+Verify normalized Compose, Dokku and Coolify dry-run previews on temporary
+fixtures outside the data directory:
+
+```sh
+mkdir -p /tmp/drydock-import-smoke/dokku/app
+printf 'services:\n  web:\n    image: nginx:1.27\n    environment:\n      API_TOKEN: smoke-secret\n    cap_add: [NET_BIND_SERVICE, SYS_ADMIN]\n  worker:\n    build: ./worker\n    privileged: true\n' > /tmp/drydock-import-smoke/compose.yml
+printf 'app.example.com\n' > /tmp/drydock-import-smoke/dokku/app/VHOST
+printf 'API_TOKEN=smoke-secret\n' > /tmp/drydock-import-smoke/dokku/app/ENV
+printf '/data:/app/data\n' > /tmp/drydock-import-smoke/dokku/app/VOLUMES
+printf '{"applications":[{"name":"web","fqdn":"web.example.com","image":"nginx:1.27","environment":{"API_TOKEN":"smoke-secret"}}],"databases":[{"name":"legacy","engine":"mysql"}]}\n' > /tmp/drydock-import-smoke/coolify.json
+sudo drydock import --from compose /tmp/drydock-import-smoke/compose.yml --dry-run --json
+sudo drydock import --from dokku /tmp/drydock-import-smoke/dokku --dry-run --json
+sudo drydock import --from coolify /tmp/drydock-import-smoke/coolify.json --dry-run --json
+```
+
+Confirm:
+
+- the normalized plan separates blocking `errors` from non-blocking
+  `warnings`, accepts `NET_BIND_SERVICE` and warns about `SYS_ADMIN` and
+  `privileged`, and warns about the unsupported Coolify MySQL add-on
+- environment key names appear, while `smoke-secret` never appears in human or
+  JSON output
+- missing `--dry-run` and `--from ... --apply` exit non-zero with guidance
+- SQLite rows, Docker containers/networks and Caddy routes are unchanged
+
+Verify v0.3.2 agent prune routing through the running daemon on local loopback:
+
+```sh
+sudo drydock server add loopback-agent --agent
+sudo drydock agent --join <token> --control-plane https://drydock.example.com
+sudo drydock prune --server loopback-agent --dry-run
+sudo drydock server list --json
+```
+
+Confirm:
+
+- connected loopback agent dry-run exits `0` and reports scoped protection
+- after stopping the agent, the same prune command exits non-zero with
+  `agent node loopback-agent is offline`
+- no short-lived CLI admin session remains in SQLite after either path
+- `local` and `ssh` prune behavior is unchanged
+
+Scope note: single-node mode has been verified live on a 955 MiB Ubuntu 24.04
+VPS. `mode="agent"` has been verified on local loopback; a real second-VPS
+cross-host SSH/WAN test is still pending.
+
+## 15. Cleanup
 
 If this is a disposable test VPS:
 

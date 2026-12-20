@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Install Drydock on a VPS: Requirements and Quick Start</title>
-  <meta name="description" content="Install Drydock, a single-binary self-hosted PaaS, on a Debian or Ubuntu VPS with one command, then claim the setup token, connect GitHub and ship your first app.">
+  <meta name="description" content="Install Drydock, a lightweight self-hosted PaaS and Go Docker deployment daemon, on a Debian or Ubuntu VPS with one command. Measured at about 17.5 MiB idle RSS.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <link rel="canonical" href="https://drydock.varada.me/docs/install/">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -13,13 +13,19 @@
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Drydock">
   <meta property="og:title" content="Install Drydock on a VPS: Requirements and Quick Start">
-  <meta property="og:description" content="Install Drydock, a single-binary self-hosted PaaS, on a Debian or Ubuntu VPS with one command, then claim the setup token, connect GitHub and ship your first app.">
+  <meta property="og:description" content="Install Drydock, a lightweight self-hosted PaaS and Go Docker deployment daemon, on a Debian or Ubuntu VPS with one command. Measured at about 17.5 MiB idle RSS.">
   <meta property="og:url" content="https://drydock.varada.me/docs/install/">
   <meta property="og:image" content="https://drydock.varada.me/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Drydock: lightweight self-hosted PaaS in one Go binary, about 17.5 MiB idle RSS">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@TheCoderLlama">
+  <meta name="twitter:creator" content="@TheCoderLlama">
   <meta name="twitter:title" content="Install Drydock on a VPS: Requirements and Quick Start">
-  <meta name="twitter:description" content="Install Drydock, a single-binary self-hosted PaaS, on a Debian or Ubuntu VPS with one command, then claim the setup token, connect GitHub and ship your first app.">
+  <meta name="twitter:description" content="Install Drydock, a lightweight self-hosted PaaS and Go Docker deployment daemon, on a Debian or Ubuntu VPS with one command. Measured at about 17.5 MiB idle RSS.">
   <meta name="twitter:image" content="https://drydock.varada.me/og.png">
+  <meta name="twitter:image:alt" content="Drydock: lightweight self-hosted PaaS in one Go binary, about 17.5 MiB idle RSS">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -28,10 +34,10 @@
       "@type": "TechArticle",
       "@id": "https://drydock.varada.me/docs/install/#article",
       "headline": "Install Drydock on a VPS",
-      "description": "Install Drydock, a single-binary self-hosted PaaS, on a Debian or Ubuntu VPS with one command, then claim the setup token, connect GitHub and ship your first app.",
+      "description": "Install Drydock, a lightweight self-hosted PaaS and Go Docker deployment daemon, on a Debian or Ubuntu VPS with one command. Measured at about 17.5 MiB idle RSS.",
       "url": "https://drydock.varada.me/docs/install/",
       "datePublished": "2026-12-17",
-      "dateModified": "2026-12-17",
+      "dateModified": "2026-12-20",
       "inLanguage": "en",
       "author": {
         "@type": "Person",
@@ -87,7 +93,7 @@
     <a href="/" class="flex items-center gap-2.5 text-zinc-50 hover:opacity-90 transition-opacity">
       <svg width="24" height="24" viewBox="0 0 120 120" fill="none" aria-hidden="true"><polygon points="75,14 96,26.1 54,50.4 33,38.3" fill="currentColor"/><polygon points="31.5,40.9 52.5,53 52.5,79.6 31.5,67.5" fill="currentColor"/><polygon points="55.5,53 97.5,28.7 97.5,41.3 55.5,65.6" fill="currentColor"/><polygon points="28.5,43.5 28.5,50.4 19,44.9 28.5,39.4" fill="currentColor"/><polygon points="17.5,47.5 28.5,53.9 28.5,71 55.5,86.6 55.5,69 65.5,74.8 65.5,105.5 17.5,77.8" fill="currentColor"/><polygon points="99,44.4 109.5,50.5 68.5,74.2 58,68.1" fill="currentColor"/><polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/></svg>
       <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
-      <span class="text-xs text-zinc-500 ml-1">v0.2.2</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.3.2</span>
     </a>
     <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400" aria-label="Main">
       <a href="/docs/install/" class="hover:text-zinc-100 transition-colors">Install</a>
@@ -99,9 +105,49 @@
   <main class="max-w-3xl mx-auto px-6 pt-12 pb-24">
     <nav aria-label="Breadcrumb" class="text-xs text-zinc-500 mb-6"><a href="/" class="hover:text-zinc-200">Drydock</a> <span class="text-zinc-600">/</span> <a href="/docs/" class="hover:text-zinc-200">Docs</a> <span class="text-zinc-600">/</span> <span class="text-zinc-400">Install Drydock on a VPS</span></nav>
     <h1 class="font-serif text-4xl sm:text-5xl text-zinc-50 leading-tight mb-4">Install Drydock on a VPS</h1>
-    <p class="text-lg text-zinc-400 leading-relaxed mb-8">Drydock installs as a systemd daemon on one Debian or Ubuntu server. This guide covers requirements, the installer, and your first deployment.</p>
-    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Requirements</h2><ul class="list-disc pl-5 space-y-2 text-zinc-300 mb-4"><li>Debian or Ubuntu on <code class="font-mono text-[0.85em] text-amber-200/90">amd64</code> or <code class="font-mono text-[0.85em] text-amber-200/90">arm64</code></li><li>root access for the installer</li><li>ports 80 and 443 available</li><li>a DNS record pointing at the server for each application hostname</li><li>Docker Engine, Caddy and systemd, installed by the script if missing</li><li>for local Railpack builds only: <code class="font-mono text-[0.85em] text-amber-200/90">railpack</code> and <code class="font-mono text-[0.85em] text-amber-200/90">docker buildx</code></li></ul><p class="text-zinc-300 leading-relaxed mb-4">Drydock itself needs no Postgres, Redis, Node, PHP or JVM on the host. The daemon is one static Go binary with the React dashboard embedded and idles at about 19 MB of memory.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Quick start</h2><ol class="list-decimal pl-5 space-y-2 text-zinc-300 mb-4"><li>Run the installer: <pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh</code></pre></li><li>Open the printed <code class="font-mono text-[0.85em] text-amber-200/90">http://&lt;server-ip&gt;:8080/setup?token=...</code> URL and create the administrator account.</li><li>Open <strong>GitHub</strong> in the dashboard, create the prefilled GitHub App, install it on your account, load repositories and import one. If you only deploy prebuilt images you can skip the GitHub App and create an image project directly.</li><li>Set the route hostname, container port and health path. Choose remote CI, local builds or a prebuilt image.</li><li>Deploy. Follow the build and deployment log in the project view, then check the route.</li></ol><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Pin a release</h2><p class="text-zinc-300 leading-relaxed mb-4">To install a specific version instead of the latest release:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>DRYDOCK_VERSION=v0.2.2 sudo -E sh scripts/install.sh</code></pre><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Remote CI workflow</h2><p class="text-zinc-300 leading-relaxed mb-4">The generated GitHub Actions workflow is available from the project page. Add it to <code class="font-mono text-[0.85em] text-amber-200/90">.github/workflows/drydock-deploy.yml</code> and set <code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_URL</code> and <code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_WEBHOOK_SECRET</code> as repository Actions secrets. The webhook secret is shown in the GitHub App settings. Per-project push secrets and branch filters are also available in the project build settings.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Deploy a prebuilt image</h2><p class="text-zinc-300 leading-relaxed mb-4">Skip Git builds entirely and deploy an OCI image from a registry:</p><pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0</code></pre><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Check the host</h2><p class="text-zinc-300 leading-relaxed mb-4">Run <code class="font-mono text-[0.85em] text-amber-200/90">drydock doctor</code> to verify the host, Docker, Caddy, the master key and SQLite. Add <code class="font-mono text-[0.85em] text-amber-200/90">--json</code> for machine-readable output.</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Upgrade</h2><p class="text-zinc-300 leading-relaxed mb-4"><code class="font-mono text-[0.85em] text-amber-200/90">drydock upgrade</code> installs a newer GitHub release, verifying release SHA-256 checksums before replacing both binaries and restarting <code class="font-mono text-[0.85em] text-amber-200/90">drydockd</code>. Use <code class="font-mono text-[0.85em] text-amber-200/90">--version</code> to choose a release or <code class="font-mono text-[0.85em] text-amber-200/90">--no-restart</code> to defer the restart.</p>
-    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Keep reading</h2><ul class="list-disc pl-5 space-y-2 text-zinc-300"><li><a href="/docs/zero-downtime-deploys/" class="text-amber-300 hover:underline">Zero-downtime deploys and automatic rollback</a></li><li><a href="/docs/compose-import/" class="text-amber-300 hover:underline">Import a Docker Compose file</a></li><li><a href="/docs/backups-and-restore/" class="text-amber-300 hover:underline">Backups, scheduled backups and restore</a></li></ul>
+    <p class="text-lg text-zinc-400 leading-relaxed mb-8">Drydock installs as a systemd daemon on one Debian or Ubuntu server. This guide covers requirements, the one-line installer, your first deployment and upgrading to v0.3.2.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Requirements</h2>
+    <ul class="list-disc pl-5 space-y-2 text-zinc-300 mb-4">
+      <li>Debian or Ubuntu on <code class="font-mono text-[0.85em] text-amber-200/90">amd64</code> or <code class="font-mono text-[0.85em] text-amber-200/90">arm64</code></li>
+      <li>root access for the installer</li>
+      <li>ports 80 and 443 available</li>
+      <li>a DNS record pointing at the server for each application hostname</li>
+      <li>Docker Engine, Caddy and systemd, installed by the script if missing</li>
+      <li>for local Railpack builds only: <code class="font-mono text-[0.85em] text-amber-200/90">railpack</code> and <code class="font-mono text-[0.85em] text-amber-200/90">docker buildx</code></li>
+    </ul>
+    <p class="text-zinc-300 leading-relaxed mb-4">Drydock itself needs no Postgres, Redis, Node, PHP or JVM on the host. The daemon is one static Go binary with the React dashboard embedded and measured about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 benchmark host, with zero OOM kills.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Quick start</h2>
+    <ol class="list-decimal pl-5 space-y-2 text-zinc-300 mb-4">
+      <li>Run the installer: <pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh</code></pre></li>
+      <li>Open the printed <code class="font-mono text-[0.85em] text-amber-200/90">http://&lt;server-host&gt;:8080/setup?token=...</code> URL and create the administrator account.</li>
+      <li>Open <strong>GitHub</strong> in the dashboard, create the prefilled GitHub App, install it on your account, load repositories and import one. If you only deploy prebuilt images you can skip the GitHub App and create an image project directly.</li>
+      <li>Set the route hostname, container port and health path. Choose remote CI, local builds or a prebuilt image.</li>
+      <li>Deploy. Follow the build and deployment log in the project view, then check the route.</li>
+    </ol>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Pin a release</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">To install a specific version instead of the latest release:</p>
+    <pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>DRYDOCK_VERSION=v0.3.2 sudo -E sh scripts/install.sh</code></pre>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Preview migrations before installing state</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">Read-only dry-run previews normalize Compose, Dokku and Coolify inputs without mutating SQLite, Docker or Caddy. They redact environment values, check cap_add against an allowlist and separate errors from warnings:</p>
+    <pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock import --from compose compose.yml --dry-run --json
+drydock import --from dokku /path/to/dokku/app --dry-run --json
+drydock import --from coolify coolify-export.json --dry-run --json</code></pre>
+    <p class="text-zinc-300 leading-relaxed mb-4">See the <a href="/docs/compose-import/" class="text-amber-300 hover:underline">import guide</a> for details and Compose apply behavior.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Remote CI workflow</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">The generated GitHub Actions workflow is available from the project page. Add it to <code class="font-mono text-[0.85em] text-amber-200/90">.github/workflows/drydock-deploy.yml</code> and set <code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_URL</code> and <code class="font-mono text-[0.85em] text-amber-200/90">DRYDOCK_WEBHOOK_SECRET</code> as repository Actions secrets. The webhook secret is shown in the GitHub App settings. Per-project push secrets and branch filters are also available in the project build settings.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Deploy a prebuilt image</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">Skip Git builds entirely and deploy an OCI image from a registry:</p>
+    <pre class="bg-[#111215] border border-zinc-800 rounded-md p-4 text-xs text-zinc-200 overflow-x-auto font-mono mb-5"><code>drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0</code></pre>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Check the host</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">Run <code class="font-mono text-[0.85em] text-amber-200/90">drydock doctor</code> to verify the host, Docker, Caddy, <code class="font-mono text-[0.85em] text-amber-200/90">caddy.socket.access</code>, the master key and SQLite schema v11. Add <code class="font-mono text-[0.85em] text-amber-200/90">--json</code> for machine-readable output.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Upgrade</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4"><code class="font-mono text-[0.85em] text-amber-200/90">drydock upgrade</code> installs a newer GitHub release, verifying release SHA-256 checksums before replacing both binaries and restarting <code class="font-mono text-[0.85em] text-amber-200/90">drydockd</code>. Use <code class="font-mono text-[0.85em] text-amber-200/90">--version</code> to choose a release or <code class="font-mono text-[0.85em] text-amber-200/90">--no-restart</code> to defer the restart.</p>
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Keep reading</h2>
+    <ul class="list-disc pl-5 space-y-2 text-zinc-300">
+      <li><a href="/docs/zero-downtime-deploys/" class="text-amber-300 hover:underline">Zero-downtime deploys and automatic rollback</a></li>
+      <li><a href="/docs/backups-and-restore/" class="text-amber-300 hover:underline">Backups, scheduled backups and restore</a></li>
+      <li><a href="/compare/self-hosted-paas/" class="text-amber-300 hover:underline">Drydock compared with Coolify, Dokploy, Dokku and CapRover</a></li>
+    </ul>
   </main>
   <footer class="max-w-5xl mx-auto px-6 py-10 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500">
     <span>Drydock &middot; MIT License</span>

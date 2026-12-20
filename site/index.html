@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Drydock: Single-Node Self-Hosted PaaS in Go (~19 MB RAM)</title>
-  <meta name="description" content="Drydock is a lightweight single-node self-hosted PaaS written in Go (~19 MB idle RAM) with zero-downtime blue/green deploys, automatic rollback, optional Postgres, Redis and MongoDB add-ons, prebuilt image deploys, Caddy Unix socket routing and AES-256-GCM encrypted secrets.">
-  <meta name="keywords" content="Drydock, self-hosted PaaS, Coolify alternative, Dokploy alternative, Docker PaaS, Caddy reverse proxy, lightweight PaaS, single binary PaaS, VPS deployment">
+  <title>Drydock: Lightweight Self-Hosted PaaS in Go (~17.5 MiB Idle RSS)</title>
+  <meta name="description" content="Drydock is a lightweight self-hosted PaaS and Go Docker deployment daemon for low-RAM VPS servers: ~17.5 MiB idle RSS, SQLite, Caddy, MCP and dry-run importers.">
+  <meta name="keywords" content="Drydock, self-hosted PaaS, lightweight Docker deployment daemon, low-RAM VPS deployment, Go Caddy reverse proxy, Coolify alternative, Dokploy alternative, Dokku alternative, SQLite deployment tool, MCP deployment server, Docker Compose dry-run importer">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://drydock.varada.me/">
   <link rel="icon" type="image/svg+xml" href="./favicon.svg">
@@ -17,234 +17,237 @@
   <!-- Open Graph / Social Preview -->
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Drydock">
-  <meta property="og:title" content="Drydock: Single-Node Self-Hosted PaaS in Go (~19 MB RAM)">
-  <meta property="og:description" content="Drydock is a lightweight single-node self-hosted PaaS written in Go (~19 MB idle RAM) with zero-downtime blue/green deploys, automatic rollback, optional database add-ons, prebuilt image deploys, Caddy Unix socket routing and AES-256-GCM encrypted secrets.">
+  <meta property="og:title" content="Drydock: Lightweight Self-Hosted PaaS in Go (~17.5 MiB Idle RSS)">
+  <meta property="og:description" content="A single static Go binary for low-RAM VPS deployment with SQLite, Caddy, blue/green deploys, MCP and read-only dry-run importers for Compose, Dokku and Coolify.">
   <meta property="og:url" content="https://drydock.varada.me/">
   <meta property="og:locale" content="en_US">
   <meta property="og:image" content="https://drydock.varada.me/og.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Drydock: self-hosted PaaS in one Go binary, about 19 MB of RAM">
+  <meta property="og:image:alt" content="Drydock: lightweight self-hosted PaaS in one Go binary, about 17.5 MiB idle RSS">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:site" content="@TheCoderLlama">
+  <meta name="twitter:creator" content="@TheCoderLlama">
   <meta name="twitter:image" content="https://drydock.varada.me/og.png">
-  <meta name="twitter:image:alt" content="Drydock: self-hosted PaaS in one Go binary, about 19 MB of RAM">
-  <meta name="twitter:title" content="Drydock: Single-Node Self-Hosted PaaS in Go (~19 MB RAM)">
-  <meta name="twitter:description" content="A single static Go binary for Docker and Caddy. ~19 MB idle RAM, embedded SQLite, AES-256-GCM secrets, automatic rollback and optional database add-ons.">
+  <meta name="twitter:image:alt" content="Drydock: lightweight self-hosted PaaS in one Go binary, about 17.5 MiB idle RSS">
+  <meta name="twitter:title" content="Drydock: Lightweight Self-Hosted PaaS in Go (~17.5 MiB Idle RSS)">
+  <meta name="twitter:description" content="A single static Go binary for Docker and Caddy. ~17.5 MiB idle RSS on a 955 MiB VPS, SQLite, AES-256-GCM secrets, blue/green deploys and read-only dry-run importers.">
 
   <!-- GEO / AEO / LLMO Structured Data (SoftwareApplication + FAQPage) -->
   <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "SoftwareApplication",
-        "name": "Drydock",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Linux",
-        "softwareVersion": "0.3.0",
-        "license": "https://opensource.org/licenses/MIT",
-        "url": "https://drydock.varada.me/",
-        "codeRepository": "https://github.com/varadaraj772/drydock",
-        "downloadUrl": "https://github.com/varadaraj772/drydock/releases/latest",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "USD"
-        },
-        "@id": "https://drydock.varada.me/#software",
-        "alternateName": [
-          "Drydock PaaS",
-          "Drydock self-hosted PaaS"
-        ],
-        "description": "Drydock is an open-source single-node self-hosted PaaS written in Go. One static binary coordinates Docker and Caddy to build from Git or deploy prebuilt images with zero-downtime blue/green releases, automatic rollback and AES-256-GCM encrypted secrets, using about 19 MB of idle RAM.",
-        "installUrl": "https://github.com/varadaraj772/drydock#quick-start",
-        "image": "https://drydock.varada.me/og.png",
-        "author": {
-          "@id": "https://github.com/varadaraj772#person"
-        },
-        "isAccessibleForFree": true,
-        "keywords": "self-hosted PaaS, Heroku alternative, Coolify alternative, Dokploy alternative, Dokku alternative, Docker, Caddy, blue/green deployment, Go"
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "name": "Drydock",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Linux",
+      "softwareVersion": "0.3.2",
+      "releaseNotes": "https://github.com/varadaraj772/drydock/releases/tag/v0.3.2",
+      "license": "https://opensource.org/licenses/MIT",
+      "url": "https://drydock.varada.me/",
+      "codeRepository": "https://github.com/varadaraj772/drydock",
+      "downloadUrl": "https://github.com/varadaraj772/drydock/releases/latest",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
       },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "What happens to running apps if drydockd restarts or upgrades?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Running containers and Caddy reverse-proxy routes stay online. drydockd is an out-of-band control plane and does not sit in the live HTTP request path, so a daemon restart or upgrade does not stop application traffic."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How does Caddy routing work without rewriting the Caddyfile?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Caddy runs with its Admin API on a local Unix socket. Drydock updates the route configuration as JSON with guarded upstream changes, so routes and TLS are managed without editing or reloading a Caddyfile."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How does Drydock store secrets with AES-256-GCM?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Environment variables and credentials are encrypted at rest with AES-256-GCM using a local master key, injected into container memory only when needed, and redacted from build and runtime log streams before persistence or SSE broadcast."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can Drydock deploy an existing container image?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. drydock deploy-image runs a prebuilt OCI image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How do database add-ons and Compose import work?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Database services are opt-in Postgres, Redis or MongoDB containers on the internal bridge with named volumes and encrypted credentials. drydock import previews a Compose migration and classifies database images as add-ons. Nothing is created until apply is supplied."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How do config reloads, scheduled backups and metrics work?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "drydock reload reuses the active or checkpointed local image for a zero-downtime config and secret refresh without rebuilding or pulling. A built-in scheduler writes VACUUM INTO SQLite snapshots with optional native database dumps, encrypted S3 off-site uploads and deterministic retention pruning. A 60-second Docker sampler keeps a bounded 24-hour CPU and memory timeline with deploy, reload, rollback, OOM and exit markers."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How does Drydock compare to Coolify and Dokploy on small VPS nodes?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Drydock ships as one static Go binary with SQLite storage and about 19 MB idle RAM. Coolify and Dokploy run multi-container control planes with Postgres and Redis, which need more memory and services on a small VPS."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Is Drydock a Heroku alternative for a small VPS?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes, for a single server. Drydock builds from a Git repository or deploys a prebuilt image, issues TLS certificates through Caddy, ships blue/green releases with automatic rollback and includes a dashboard, all from one Go binary using about 19 MB of idle RAM. It is not a multi-server platform."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does Drydock support Docker Compose?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Drydock imports Compose files rather than running them natively. drydock import previews the migration and classifies database images as add-ons, and nothing is created until you pass --apply. Local build contexts are recorded, but source is deployed from Git."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "What are the system requirements for Drydock?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Debian or Ubuntu on amd64 or arm64 with root access, ports 80 and 443 free and a DNS record for each app hostname. The installer sets up Docker Engine, Caddy and the systemd service if they are missing."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How do Drydock backups and restores work?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "drydock backup writes an online-consistent SQLite snapshot using VACUUM INTO while the daemon keeps serving traffic, and drydock restore validates it with PRAGMA integrity_check. Database add-ons have native drydock service backup and restore commands, and an encrypted bundle moves secrets between servers."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can AI agents manage Drydock through MCP?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. drydock mcp starts a stdio Model Context Protocol server that exposes thirteen tools over JSON-RPC 2.0, with secrets redacted from results, so MCP-compatible AI assistants can inspect and operate deployments."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "What are the limitations of Drydock?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Drydock manages one server, with no multi-server clustering. Database add-ons are single-node containers, not a replicated database service. It focuses on Debian and Ubuntu with systemd, and GitHub flows need a publicly reachable HTTPS panel domain for webhooks."
-            }
+      "@id": "https://drydock.varada.me/#software",
+      "alternateName": [
+        "Drydock PaaS",
+        "Drydock self-hosted PaaS"
+      ],
+      "description": "Drydock is an open-source, lightweight, self-hosted PaaS and Docker deployment daemon packaged as one static Go binary with SQLite, Caddy and read-only dry-run importers. It uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 VPS with zero OOM kills.",
+      "installUrl": "https://github.com/varadaraj772/drydock#quick-start",
+      "image": "https://drydock.varada.me/og.png",
+      "author": {
+        "@id": "https://github.com/varadaraj772#person"
+      },
+      "isAccessibleForFree": true,
+      "keywords": "self-hosted PaaS, lightweight Docker deployment daemon, low-RAM VPS deployment, Go Caddy reverse proxy, Coolify alternative, Dokploy alternative, Dokku alternative, SQLite deployment tool, MCP deployment server, Docker Compose dry-run importer",
+      "featureList": [
+        "Single static Go binary with embedded React dashboard and SQLite in WAL mode",
+        "Zero-downtime blue/green deploys through Caddy with automatic crash rollback",
+        "Optional SSH and outbound yamux agent workers under one control plane",
+        "Read-only dry-run importers for Compose, Dokku and Coolify with secret redaction",
+        "Stdio MCP deployment server with fifteen redacted tools",
+        "Scheduled SQLite backups with encrypted S3 uploads and retention pruning"
+      ]
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://drydock.varada.me/#faq",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "name": "### How much RAM does Drydock use?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Drydock uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 VPS, with zero OOM kills during the benchmark."
           }
-        ],
-        "@id": "https://drydock.varada.me/#faq"
-      },
-      {
-        "@type": "WebSite",
-        "@id": "https://drydock.varada.me/#website",
-        "url": "https://drydock.varada.me/",
-        "name": "Drydock",
-        "description": "Landing page for Drydock, a single-node self-hosted PaaS written in Go.",
-        "inLanguage": "en",
-        "publisher": {
-          "@id": "https://github.com/varadaraj772#person"
+        },
+        {
+          "@type": "Question",
+          "name": "How do you migrate from Docker Compose, Dokku, or Coolify?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Run drydock import --from compose|dokku|coolify <path> --dry-run to preview a normalized migration plan. The preview is read-only, redacts environment values, separates errors from warnings and checks cap_add against an allowlist; add --json for JSON output. Applying --from imports is not implemented yet."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Drydock require Docker Swarm or Postgres?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "No. Drydock is one Go binary with SQLite in WAL mode that coordinates Docker and Caddy over Unix sockets. It does not require Docker Swarm, Kubernetes, or an external Postgres or Redis control plane."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does agent pruning work?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "drydock prune --server <agent> routes through the running daemon API so it can use the live agent session. The daemon scopes image protection to that node, and the CLI removes its short-lived admin session after success, non-2xx responses, timeouts, or cancellation; an offline agent exits non-zero with a clear error."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What happens to running apps if drydockd restarts or upgrades?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Running containers and Caddy reverse-proxy routes stay online. drydockd is an out-of-band control plane and does not sit in the live HTTP request path, so a daemon restart or upgrade does not stop application traffic."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does Caddy routing work without rewriting the Caddyfile?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Caddy runs with its Admin API on a local Unix socket. Drydock updates the route configuration as JSON with guarded upstream changes, so routes and TLS are managed without editing or reloading a Caddyfile."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Does Drydock support Docker Compose?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. drydock import previews and applies Docker Compose files, and drydock import --from compose <path> --dry-run provides a read-only normalized preview. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can Drydock deploy an existing container image?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. drydock deploy-image runs a prebuilt OCI image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "How does Drydock store secrets?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Environment variables and credentials are encrypted at rest with AES-256-GCM using a local master key, injected into container memory only when needed, and redacted from build and runtime log streams before persistence or SSE broadcast. Read-only import previews report environment key names only."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "Can AI agents manage Drydock through MCP?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Yes. drydock mcp starts a stdio Model Context Protocol server with fifteen tools over JSON-RPC 2.0, with secrets redacted from results, so MCP-compatible AI assistants can inspect and operate deployments."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What are the system requirements for Drydock?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Debian or Ubuntu on amd64 or arm64 with root access, ports 80 and 443 available, and a DNS record for each app hostname. The installer sets up Docker Engine, Caddy and the systemd service if they are missing."
+          }
+        },
+        {
+          "@type": "Question",
+          "name": "What are the limitations of Drydock?",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "Drydock runs one control plane with no built-in high-availability database; optional SSH and outbound agent workers extend Docker and Caddy workers rather than the SQLite control plane. Database add-ons are single-node containers, and GitHub flows need a publicly reachable HTTPS panel domain for webhooks."
+          }
         }
-      },
-      {
-        "@type": "Person",
-        "@id": "https://github.com/varadaraj772#person",
-        "name": "varadaraj772",
-        "url": "https://github.com/varadaraj772",
-        "sameAs": [
-          "https://github.com/varadaraj772"
-        ]
-      },
-      {
-        "@type": "SoftwareSourceCode",
-        "@id": "https://drydock.varada.me/#source",
-        "name": "Drydock source code",
-        "codeRepository": "https://github.com/varadaraj772/drydock",
-        "programmingLanguage": "Go",
-        "license": "https://opensource.org/licenses/MIT",
-        "runtimePlatform": "Linux",
-        "author": {
-          "@id": "https://github.com/varadaraj772#person"
-        },
-        "targetProduct": {
-          "@id": "https://drydock.varada.me/#software"
-        }
-      },
-      {
-        "@type": "HowTo",
-        "@id": "https://drydock.varada.me/#howto",
-        "name": "Install Drydock and deploy your first app",
-        "totalTime": "PT5M",
-        "tool": [
-          {
-            "@type": "HowToTool",
-            "name": "A Debian or Ubuntu server with root access"
-          }
-        ],
-        "step": [
-          {
-            "@type": "HowToStep",
-            "position": 1,
-            "name": "Install the systemd daemon",
-            "text": "Run: curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh"
-          },
-          {
-            "@type": "HowToStep",
-            "position": 2,
-            "name": "Claim the setup token",
-            "text": "Open the one-time setup URL printed by the installer and create the administrator account."
-          },
-          {
-            "@type": "HowToStep",
-            "position": 3,
-            "name": "Connect GitHub and push",
-            "text": "Create the GitHub App, import a repository (or create an image project), set the route hostname and container port, then deploy."
-          }
-        ]
+      ]
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://drydock.varada.me/#website",
+      "url": "https://drydock.varada.me/",
+      "name": "Drydock",
+      "description": "Landing page for Drydock, a lightweight self-hosted PaaS and Go Docker deployment daemon for low-RAM VPS servers.",
+      "inLanguage": "en",
+      "publisher": {
+        "@id": "https://github.com/varadaraj772#person"
       }
-    ]
-  }
+    },
+    {
+      "@type": "Person",
+      "@id": "https://github.com/varadaraj772#person",
+      "name": "varadaraj772",
+      "url": "https://github.com/varadaraj772",
+      "sameAs": [
+        "https://github.com/varadaraj772"
+      ]
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://drydock.varada.me/#source",
+      "name": "Drydock source code",
+      "codeRepository": "https://github.com/varadaraj772/drydock",
+      "programmingLanguage": "Go",
+      "license": "https://opensource.org/licenses/MIT",
+      "runtimePlatform": "Linux",
+      "author": {
+        "@id": "https://github.com/varadaraj772#person"
+      },
+      "targetProduct": {
+        "@id": "https://drydock.varada.me/#software"
+      }
+    },
+    {
+      "@type": "HowTo",
+      "@id": "https://drydock.varada.me/#howto",
+      "name": "Install Drydock and deploy your first app",
+      "totalTime": "PT5M",
+      "tool": [
+        {
+          "@type": "HowToTool",
+          "name": "A Debian or Ubuntu server with root access"
+        }
+      ],
+      "step": [
+        {
+          "@type": "HowToStep",
+          "position": 1,
+          "name": "Install the systemd daemon",
+          "text": "Run: curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh"
+        },
+        {
+          "@type": "HowToStep",
+          "position": 2,
+          "name": "Claim the setup token",
+          "text": "Open the one-time setup URL printed by the installer and create the administrator account."
+        },
+        {
+          "@type": "HowToStep",
+          "position": 3,
+          "name": "Connect GitHub or create an image project",
+          "text": "Create the GitHub App and import a repository, or create an image project, set the route hostname and container port, then deploy."
+        }
+      ]
+    }
+  ]
+}
   </script>
 
   <meta name="theme-color" content="#0D0E11">
@@ -279,7 +282,7 @@
         <polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/>
       </svg>
       <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
-      <span class="text-xs text-zinc-500 ml-1">v0.3.0</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.3.2</span>
     </a>
 
     <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400">
@@ -287,6 +290,7 @@
       <a href="#workloads" class="hover:text-zinc-100 transition-colors hidden sm:inline">Workloads</a>
       <a href="#templates" class="hover:text-zinc-100 transition-colors hidden sm:inline">Templates</a>
       <a href="#nodes" class="hover:text-zinc-100 transition-colors hidden sm:inline">Nodes</a>
+      <a href="#imports" class="hover:text-zinc-100 transition-colors hidden md:inline">Import</a>
       <a href="#benchmarks" class="hover:text-zinc-100 transition-colors hidden sm:inline">Compare</a>
       <a href="#verification" class="hover:text-zinc-100 transition-colors hidden lg:inline">Verification</a>
       <a href="#faq" class="hover:text-zinc-100 transition-colors hidden sm:inline">FAQ</a>
@@ -306,7 +310,7 @@
   <!-- Sponsor strip -->
   <div class="max-w-5xl mx-auto px-6 mt-4">
     <div class="flex items-center justify-center gap-2 rounded-md border border-zinc-800/80 bg-[#111215] px-4 py-2 text-xs text-zinc-400">
-      <img src="https://thelemail.com/favicon-dark.svg" width="16" height="16" alt="" class="h-4 w-4" loading="lazy" />
+      <img src="https://thelemail.com/favicon-dark.svg" width="16" height="16" alt="Thelemail logo" class="h-4 w-4" loading="lazy" />
       <span class="uppercase tracking-wide text-[10px] text-amber-300/80">Sponsor</span>
       <span>Email hosting sponsored by</span>
       <a href="https://thelemail.com/" target="_blank" rel="noopener" class="font-medium text-zinc-100 hover:text-amber-300 transition-colors">Thelemail</a>
@@ -318,19 +322,19 @@
     <section class="max-w-3xl">
       <div class="inline-flex items-center gap-2 text-xs text-zinc-400 bg-[#131518] border border-zinc-800/90 px-3 py-1 rounded-md mb-6">
         <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-box w-3.5 h-3.5 text-amber-300" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" /><path d="m3.3 7 8.7 5 8.7-5" /><path d="M12 22V12" /></svg>
-        <span>Single static Go binary &middot; 19.0 MB idle RSS &middot; Zero external dependencies</span>
+        <span>Single static Go binary &middot; ~17.5 MiB idle RSS on a 955 MiB VPS &middot; SQLite &middot; no Swarm or Postgres</span>
       </div>
 
       <h1 class="font-serif text-5xl sm:text-6xl text-zinc-50 leading-[1.06] tracking-tight">
-        Deploy containers on a $5 VPS without giving half your RAM to the PaaS.
+        Deploy containers on a 955 MiB VPS without giving half your RAM to the PaaS.
       </h1>
 
       <p class="mt-6 text-base sm:text-lg text-zinc-400 leading-relaxed max-w-2xl">
-        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, automatic 30-second crash rollbacks, optional database add-ons, optional SSH or outbound agent nodes, config-only reloads, scheduled backups and bounded 24-hour metrics timelines, with no Postgres or Redis control plane to babysit.
+        Drydock is a lightweight, single-binary self-hosted PaaS and Docker deployment daemon written in Go. One SQLite-backed control plane coordinates Docker and Caddy reverse proxy routes over Unix sockets, with zero-downtime blue/green deploys, automatic rollback, optional SSH and outbound yamux agent workers, scheduled backups, a stdio MCP deployment server and read-only dry-run importers for Compose, Dokku and Coolify. It is a practical Coolify alternative, Dokploy alternative and Dokku alternative for low-RAM VPS deployment, with no Docker Swarm or external Postgres control plane to babysit.
       </p>
     </section>
 
-    <!-- One-Line Install Command + CRO Conversion Strip -->
+    <!-- Primary CTA: copyable install command; secondary CTA: benchmark details -->
     <div class="mt-10 max-w-2xl">
       <div class="flex items-center justify-between gap-3 bg-[#131518] border border-zinc-800 rounded-md px-4 py-3">
         <div class="flex items-center gap-3 overflow-x-auto">
@@ -348,16 +352,10 @@
           <span>SHA-256 verified</span>
           <span>MIT Open Source</span>
         </div>
-        <div class="flex items-center gap-4">
-          <a href="#quickstart" class="inline-flex items-center gap-1 text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
-            <span>60-second quickstart</span>
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-down-right w-3.5 h-3.5" aria-hidden="true"><path d="m7 7 10 10" /><path d="M17 7v10H7" /></svg>
-          </a>
-          <a href="https://github.com/varadaraj772/drydock/releases" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
-            <span>Release binaries</span>
-            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right w-3.5 h-3.5" aria-hidden="true"><path d="M7 7h10v10" /><path d="M7 17 17 7" /></svg>
-          </a>
-        </div>
+        <a href="#benchmarks" class="inline-flex items-center gap-1 text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
+          <span>Read the 955 MiB benchmark</span>
+          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-down-right w-3.5 h-3.5" aria-hidden="true"><path d="m7 7 10 10" /><path d="M17 7v10H7" /></svg>
+        </a>
       </div>
     </div>
 
@@ -366,9 +364,9 @@
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 mb-6">
         <div>
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">From Fresh VPS to Live HTTPS</p>
-          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Up and shipping in three commands.</h2>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Up and shipping in three steps.</h2>
         </div>
-        <span class="text-xs text-zinc-500">No Docker Swarm, Kubernetes, or database setup</span>
+        <span class="text-xs text-zinc-500">No Docker Swarm, Kubernetes, Postgres, or Redis control plane</span>
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -403,7 +401,7 @@
             <span class="text-xs font-medium text-amber-300">Step 03</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-1.5">Connect GitHub &amp; push</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Register the prefilled GitHub App, import a repository, and push to main. Drydock builds the image, runs readiness checks, and switches the Caddy upstream. Prebuilt registry images and Compose imports use the same release path.
+              Register the prefilled GitHub App, import a repository, and push to main. Drydock builds the image, runs readiness checks, and switches the Caddy upstream. Prebuilt registry images and Compose imports use the same release path, and read-only dry-run previews are available before migrating.
             </p>
           </div>
           <div class="mt-4 bg-[#0C0D0F] border border-zinc-800 rounded px-3 py-2 font-mono text-xs text-zinc-300 overflow-x-auto">
@@ -420,7 +418,7 @@
           Designed like a system daemon, not a SaaS suite.
         </h2>
         <p class="mt-3 text-sm text-zinc-400 leading-relaxed">
-          Most self-hosted PaaS tools bring Postgres, Redis, message queues, and hundreds of megabytes of idle overhead. Drydock keeps the entire control plane inside one compiled binary.
+          Larger self-hosted PaaS platforms often run multiple application services and databases. Drydock keeps the entire control plane inside one compiled Go binary, with SQLite for state and Caddy as the Go-managed reverse proxy over its Unix admin socket.
         </p>
       </div>
 
@@ -461,7 +459,7 @@
             <span class="text-xs text-zinc-500">Day-two controls</span>
           </div>
           <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
-            Resource caps, config-only reloads, scheduled backups with retention pruning, bounded 24-hour metrics and crash timelines, host diagnostics, domain DNS/TLS checks, notifications, optional database add-ons, a stdio MCP server and Compose import all ship in the same static binary. No sidecar control plane or external cron is required.
+            Resource caps, config-only reloads, scheduled backups with retention pruning, bounded 24-hour metrics and crash timelines, host diagnostics, domain DNS/TLS checks, notifications, optional database add-ons, a stdio MCP server, Compose import and read-only Compose, Dokku and Coolify previews all ship in the same static binary. No sidecar control plane or external cron is required.
           </p>
         </div>
       </div>
@@ -471,11 +469,11 @@
     <section id="verification" class="mt-16 border-t border-zinc-800/80 pt-12">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.3.0</p>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.3.2</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Race-tested, vetted and built from source.</h2>
         </div>
-        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
-          <span>Inspect v0.3.0 release assets</span>
+        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.3.2" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
+          <span>Inspect v0.3.2 release assets</span>
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right w-3.5 h-3.5" aria-hidden="true"><path d="M7 7h10v10" /><path d="M7 17 17 7" /></svg>
         </a>
       </div>
@@ -510,29 +508,29 @@
 
         <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <div class="flex items-center justify-between text-xs text-zinc-500">
-            <span>Live Integrations</span>
+            <span>Live Checks</span>
             <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-server w-3.5 h-3.5 text-amber-300" aria-hidden="true"><rect width="20" height="8" x="2" y="2" rx="2" ry="2" /><rect width="20" height="8" x="2" y="14" rx="2" ry="2" /><line x1="6" x2="6.01" y1="6" y2="6" /><line x1="6" x2="6.01" y1="18" y2="18" /></svg>
           </div>
           <div class="mt-2 text-2xl font-semibold text-zinc-50">Docker + Caddy</div>
-          <p class="mt-1 text-xs text-zinc-400">Tagged integration suites for runtime and proxy behavior</p>
+          <p class="mt-1 text-xs text-zinc-400">Tagged integration suites plus a live 955 MiB VPS run</p>
         </div>
       </div>
 
       <div class="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg p-5">
           <div class="flex items-center justify-between border-b border-zinc-800 pb-3 text-xs">
-            <span class="font-medium text-zinc-200">Covered in v0.3.0</span>
+            <span class="font-medium text-zinc-200">Covered in v0.3.2</span>
             <span class="text-emerald-400">Unit, integration and race coverage</span>
           </div>
           <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs text-zinc-400">
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Blue/green cutovers, config-only reloads and rollback diagnostics</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Scheduled SQLite backups, encrypted S3 off-site uploads and retention pruning</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Optional DB add-ons and embedded one-click app templates</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Optional database add-ons, embedded templates and cap_add allowlist checks</span></div>
             <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Prebuilt image deploys, encrypted registry pulls and persistent volumes</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Discord, Slack, Telegram and generic notifications</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>DNS, port, Caddy and TLS domain checks</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>MCP stdio tools, safe Docker prune previews, bounded metrics and strict secret redaction</span></div>
-            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Compose preview and explicit apply</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>Read-only dry-run importers for Compose, Dokku and Coolify with secret redaction</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>v0.3.2 daemon-routed agent prune with temporary admin session cleanup</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>MCP stdio tools, safe Docker prune previews, bounded metrics and strict redaction</span></div>
+            <div class="flex items-start gap-2"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check mt-0.5 w-3.5 h-3.5 shrink-0 text-emerald-400" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg><span>DNS, port, Caddy and TLS domain checks plus GitHub webhook verification</span></div>
           </div>
         </div>
 
@@ -543,21 +541,24 @@
           </div>
           <div class="mt-3 space-y-2 font-mono text-xs text-zinc-300">
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock doctor --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock import --from compose compose.yml --dry-run --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock prune --server edge-agent --dry-run</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock reload app</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup list</div>
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup prune --keep 7</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock template list --json</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server list --json</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy app --server edge</div>
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy-image app --image ref</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock domain check app.example.com</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock import compose.yml --apply</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock mcp</div>
           </div>
         </div>
       </div>
-    </section>
 
+      <p class="mt-5 text-xs leading-5 text-zinc-500">
+        Verification scope: single-node mode has been verified live on a 955 MiB Ubuntu 24.04 VPS with about 17.5 MiB idle VmRSS, about 17.8 MiB peak VmRSS and zero OOM kills. <code class="font-mono text-zinc-400">mode="agent"</code> has been verified on local loopback; a real second-VPS cross-host SSH/WAN test is still pending.
+      </p>
+    </section>
 
     <!-- What You Can Ship -->
     <section id="workloads" class="mt-24 border-t border-zinc-800/80 pt-16">
@@ -646,6 +647,16 @@
             Deploy an existing image with <code class="font-mono text-zinc-300">drydock deploy-image</code>. Registry credentials stay encrypted and pulls use the same readiness and rollback gates.
           </p>
         </div>
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">Migration Preview</span>
+            <span class="text-emerald-400">Read-only dry run</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">Compose, Dokku and Coolify imports</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            Preview domains, env key names, volumes, images and cap_add warnings without mutating SQLite, Docker or Caddy.
+          </p>
+        </div>
       </div>
     </section>
 
@@ -656,7 +667,7 @@
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Day-Two Operations</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Reload, back up and observe without a sidecar.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Schema v10 &middot; automatic forward migration</p>
+        <p class="text-xs text-zinc-500">Schema v11 &middot; automatic forward migration</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -702,7 +713,7 @@
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">One-Click Templates</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Ship curated apps with encrypted defaults and persistent volumes.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Schema v10 &middot; go:embed registry &middot; no remote fetch</p>
+        <p class="text-xs text-zinc-500">Schema v11 &middot; go:embed registry &middot; no remote fetch</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -769,7 +780,7 @@
             Each embedded preset stores resource caps, health path, persistent container paths, environment defaults and required add-ons in strict JSON. Secret placeholders use <code class="font-mono text-zinc-300">crypto/rand</code>, are encrypted at rest with AES-256-GCM and join the shared redaction index.
           </p>
           <p>
-            Deploying creates the project, route, encrypted env, optional database add-on link and standard blue/green image release. Persistent named volumes are recorded in <code class="font-mono text-zinc-300">project_build_configs.volumes_json</code> and survive reloads and rollbacks. Exposed through <code class="font-mono text-zinc-300">GET /api/templates</code>, <code class="font-mono text-zinc-300">GET /api/templates/{id}</code>, <code class="font-mono text-zinc-300">POST /api/templates/{id}/deploy</code>, MCP <code class="font-mono text-zinc-300">list_templates</code> and the dashboard Templates view.
+            Deploying creates the project, route, encrypted env, optional database add-on link and standard blue/green image release. Persistent named volumes are recorded in <code class="font-mono text-zinc-300">project_build_configs.volumes_json</code> and survive reloads and rollbacks. Templates keep <code class="font-mono text-zinc-300">CapDrop: ["ALL"]</code> and may request only allowlisted capabilities: <code class="font-mono text-zinc-300">CHOWN</code>, <code class="font-mono text-zinc-300">NET_BIND_SERVICE</code>, <code class="font-mono text-zinc-300">SETGID</code> and <code class="font-mono text-zinc-300">SETUID</code>. Exposed through <code class="font-mono text-zinc-300">GET /api/templates</code>, <code class="font-mono text-zinc-300">GET /api/templates/{id}</code>, <code class="font-mono text-zinc-300">POST /api/templates/{id}/deploy</code>, MCP <code class="font-mono text-zinc-300">list_templates</code> and the dashboard Templates view.
           </p>
         </div>
       </div>
@@ -782,7 +793,7 @@
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Optional Multi-Node</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">One control plane, optional SSH and outbound agent workers.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Schema v10 &middot; local default &middot; ~19 MB idle target</p>
+        <p class="text-xs text-zinc-500">Schema v11 &middot; local default &middot; ~17.5 MiB idle target</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -796,7 +807,7 @@
             Each remote server keeps one pooled SSH client with keepalives, context-aware handshake cleanup, bounded timeouts and reconnect. Docker and Caddy HTTP transports dial their remote Unix sockets through SSH direct-streamlocal channels. Host keys require <code class="font-mono text-xs text-zinc-300">known_hosts</code> pinning or a SHA-256 fingerprint. SSH private keys are AES-256-GCM sealed in SQLite and redacted from every output.
           </p>
           <div class="mt-4 space-y-2 font-mono text-xs text-zinc-300">
-            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server add edge --ssh deploy@10.0.0.5 --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server add edge --ssh deploy@edge.example.com --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy app --server edge</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock prune --server edge --dry-run</div>
           </div>
@@ -814,6 +825,7 @@
           <div class="mt-4 space-y-2 font-mono text-xs text-zinc-300">
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server add edge-agent --agent</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock agent --join &lt;token&gt; --control-plane https://drydock.example.com</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock prune --server edge-agent --dry-run</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server list --json</div>
           </div>
         </div>
@@ -822,6 +834,42 @@
       <p class="mt-5 text-xs leading-5 text-zinc-500">
         Node lookup is wired into the deploy engine, reload, rollback, server-scoped prune and metrics sampler. Projects carry <code class="font-mono text-zinc-400">server_id</code> defaulting to <code class="font-mono text-zinc-400">local</code>, with <code class="font-mono text-zinc-400">drydock server remove</code> refusing to delete nodes that still own projects. API routes <code class="font-mono text-zinc-400">GET/POST /api/servers</code>, <code class="font-mono text-zinc-400">DELETE /api/servers/{id}</code> and <code class="font-mono text-zinc-400">GET /api/agent/connect</code> complement read-only MCP <code class="font-mono text-zinc-400">list_servers</code>, with SSH keys and agent tokens always redacted.
       </p>
+
+      <div class="mt-5 bg-[#111215] border border-zinc-800/90 rounded-lg p-5 text-xs text-zinc-400 leading-relaxed">
+        <p><strong class="text-zinc-200">Agent pruning:</strong> <code class="font-mono text-zinc-300">drydock prune --server &lt;agent&gt;</code> routes through the running daemon API so it can use the live agent session. The daemon resolves the agent from its live session registry and scopes image protection to that node. The CLI creates a short-lived admin session and removes it after success, non-2xx responses, timeouts or cancellation; a disconnected agent exits non-zero with <code class="font-mono text-zinc-300">agent node &lt;name&gt; is offline</code>.</p>
+        <p class="mt-3 text-zinc-500">Scope: single-node mode has been verified live on a 955 MiB Ubuntu 24.04 VPS with zero OOM kills. <code class="font-mono text-zinc-400">mode="agent"</code> has been verified on local loopback; a real second-VPS cross-host SSH/WAN test is still pending.</p>
+      </div>
+    </section>
+
+    <!-- Read-only Import Previews -->
+    <section id="imports" class="mt-24 border-t border-zinc-800/80 pt-16">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Read-Only Migration Previews</p>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Preview Compose, Dokku and Coolify migrations before touching state.</h2>
+        </div>
+        <p class="text-xs text-zinc-500">Zero SQLite, Docker or Caddy mutation &middot; --json supported</p>
+      </div>
+
+      <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg p-5">
+          <div class="font-mono text-xs text-zinc-300 space-y-2">
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from compose compose.yml --dry-run --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from dokku /path/to/dokku/app --dry-run --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2 overflow-x-auto">drydock import --from coolify coolify-export.json --dry-run --json</div>
+          </div>
+          <p class="mt-4 text-xs text-zinc-500 leading-relaxed">
+            The Docker Compose dry-run importer reads services, images, build fields, env key names, volumes, ports, limits and cap_add. Dokku export directories or files provide domains, env key names and volume hints. Coolify JSON or YAML exports provide domains, image or embedded Compose fields, env key names and managed database entries. <code class="font-mono text-zinc-300">--apply</code> is not implemented for <code class="font-mono text-zinc-300">--from</code> yet, and omitting <code class="font-mono text-zinc-300">--dry-run</code> exits non-zero with guidance.
+          </p>
+        </div>
+        <div class="lg:col-span-5 bg-[#111215] border border-zinc-800 rounded-lg p-5 space-y-3 text-xs text-zinc-400 leading-relaxed">
+          <p><strong class="text-zinc-200">Zero mutation:</strong> dry-run previews never open SQLite or modify Docker containers, networks or Caddy routes.</p>
+          <p><strong class="text-zinc-200">Secret redaction:</strong> only environment key names are reported; values such as passwords, API tokens and JWT secrets never appear in human or JSON output.</p>
+          <p><strong class="text-zinc-200">cap_add allowlist:</strong> only CHOWN, NET_BIND_SERVICE, SETGID and SETUID are accepted; unsupported capabilities and privileged services become warnings.</p>
+          <p><strong class="text-zinc-200">Separate errors and warnings:</strong> blocking errors produce a non-zero exit code while non-blocking migration notes remain in the warnings list.</p>
+          <p><a href="/docs/compose-import/" class="text-amber-300 hover:underline">Read the import and dry-run guide</a></p>
+        </div>
+      </div>
     </section>
 
     <!-- Portable State & CLI Section -->
@@ -850,7 +898,7 @@
       <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg overflow-hidden">
         <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
           <code class="font-mono text-zinc-300">drydock.toml</code>
-          <span>Format version 1 &middot; schema v10</span>
+          <span>Format version 1 &middot; schema v11</span>
         </div>
         <pre class="p-5 font-mono text-xs leading-6 text-zinc-300 overflow-x-auto"><code><span class="text-zinc-500"># Generated by drydock export</span>
 format_version = <span class="text-emerald-400">1</span>
@@ -882,14 +930,14 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
       </div>
     </section>
 
-    <!-- Benchmark Table -->
+    <!-- Benchmark and Fair Comparison -->
     <section id="benchmarks" class="mt-24 border-t border-zinc-800/80 pt-16">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Competitor Comparison</p>
-          <h2 class="font-serif text-3xl text-zinc-50 mt-1">How Drydock stacks up on a real VPS.</h2>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Benchmark &amp; Fair Comparison</p>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">Measured on a 955 MiB VPS. Compared at a glance.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Measured on Ubuntu 24.04 amd64 &middot; Leaves 96%+ of a 512 MB VPS free</p>
+        <p class="text-xs text-zinc-500">Ubuntu 24.04 amd64 &middot; 955 MiB VPS &middot; zero OOM kills</p>
       </div>
 
       <div class="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
@@ -899,9 +947,14 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           <div class="mt-0.5 text-zinc-500">Ubuntu 24.04 &middot; 955 MiB</div>
         </div>
         <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
-          <div class="text-[10px] uppercase tracking-wide text-zinc-500">drydockd idle RSS</div>
-          <div class="mt-1 font-mono text-zinc-200">15.1 MiB</div>
-          <div class="mt-0.5 text-zinc-500">VmHWM 16.6 MiB</div>
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">drydockd idle / peak RSS</div>
+          <div class="mt-1 font-mono text-zinc-200">~17.5 / ~17.8 MiB</div>
+          <div class="mt-0.5 text-zinc-500">VmRSS / VmHWM</div>
+        </div>
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">OOM kills</div>
+          <div class="mt-1 font-mono text-zinc-200">0</div>
+          <div class="mt-0.5 text-zinc-500">single-node live run</div>
         </div>
         <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
           <div class="text-[10px] uppercase tracking-wide text-zinc-500">uptime-kuma deploy</div>
@@ -918,201 +971,62 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           <div class="mt-1 font-mono text-zinc-200">0.032s / 0.073s</div>
           <div class="mt-0.5 text-zinc-500">integrity ok / no mutations</div>
         </div>
-        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
-          <div class="text-[10px] uppercase tracking-wide text-zinc-500">Template cleanup</div>
-          <div class="mt-1 font-mono text-zinc-200">6.5s</div>
-          <div class="mt-0.5 text-zinc-500">same-slug redeploy 36.4s</div>
-        </div>
       </div>
 
       <p class="mt-4 text-xs leading-5 text-zinc-500">
-        Measured on Drydock v0.3.1 (schema v11, Docker 29.10.2, Caddy 2.11.9). Full VmRSS, VmHWM, swap, disk, lifecycle and MCP redaction tables are in
+        Benchmark data was collected on Drydock v0.3.1 (schema v11, Docker 29.10.2, Caddy 2.11.9); v0.3.2 adds the daemon-routed agent prune fix. Single-node mode has been verified live on this 955 MiB Ubuntu 24.04 VPS with ~17.5 MiB idle and ~17.8 MiB peak VmRSS and zero OOM kills. <code class="font-mono text-zinc-400">mode="agent"</code> has been verified on local loopback; a real second-VPS cross-host SSH/WAN test is still pending. Full tables are in
         <a href="https://github.com/varadaraj772/drydock/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener noreferrer" class="text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">docs/BENCHMARKS.md</a>.
       </p>
 
-      <!-- Visual Idle RAM Bar Comparison -->
-      <div class="mt-8 bg-[#111215] border border-zinc-800 rounded-lg p-6 space-y-4">
-        <div class="flex items-center justify-between text-xs text-zinc-400">
-          <span class="font-medium">Control-plane idle memory (lower is better)</span>
-          <span>512 MB VPS budget</span>
+      <div class="mt-10">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <h3 class="font-serif text-2xl text-zinc-50">Compare at a glance</h3>
+            <p class="mt-1 text-xs text-zinc-500">Fair, factual positioning instead of competitor memory claims. Verify each project's current documentation.</p>
+          </div>
+          <a href="/compare/self-hosted-paas/" class="text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">Read the full comparison</a>
         </div>
-        <div class="space-y-3.5 text-xs tabular">
-          <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-zinc-100 font-medium">Drydock (Single Go binary + SQLite)</span>
-              <span class="text-amber-300 font-medium">19.0 MB (3.7%)</span>
-            </div>
-            <div class="w-full h-2 bg-zinc-900 rounded overflow-hidden">
-              <div class="h-full bg-amber-300 rounded" style="width: 3.7%"></div>
-            </div>
-          </div>
-          <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-zinc-400">Dokku (Bash + Nginx + Herokuish)</span>
-              <span class="text-zinc-400">~220 MB (43.0%)</span>
-            </div>
-            <div class="w-full h-2 bg-zinc-900 rounded overflow-hidden">
-              <div class="h-full bg-zinc-600 rounded" style="width: 43%"></div>
-            </div>
-          </div>
-          <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-zinc-400">CapRover (Node.js + Docker Swarm + Nginx)</span>
-              <span class="text-zinc-400">~350 MB (68.3%)</span>
-            </div>
-            <div class="w-full h-2 bg-zinc-900 rounded overflow-hidden">
-              <div class="h-full bg-zinc-600 rounded" style="width: 68.3%"></div>
-            </div>
-          </div>
-          <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-zinc-400">Dokploy (Next.js + Postgres + Redis + Traefik)</span>
-              <span class="text-zinc-400">~780 MB (OOM on 512 MB)</span>
-            </div>
-            <div class="w-full h-2 bg-zinc-900 rounded overflow-hidden">
-              <div class="h-full bg-zinc-700 rounded" style="width: 100%"></div>
-            </div>
-          </div>
-          <div>
-            <div class="flex justify-between mb-1">
-              <span class="text-zinc-400">Coolify (Laravel/PHP + Postgres + Redis + Soketi + Traefik)</span>
-              <span class="text-zinc-400">~1,100 MB (OOM on 1 GB)</span>
-            </div>
-            <div class="w-full h-2 bg-zinc-900 rounded overflow-hidden">
-              <div class="h-full bg-zinc-700 rounded" style="width: 100%"></div>
-            </div>
-          </div>
+        <div class="mt-4 overflow-x-auto border border-zinc-800 rounded-lg">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="bg-[#111215] border-b border-zinc-800 text-xs text-zinc-400">
+                <th class="py-3.5 px-4 font-medium">Project</th>
+                <th class="py-3.5 px-4 font-semibold text-amber-300 bg-amber-300/5">Core stack</th>
+                <th class="py-3.5 px-4 font-medium">Control-plane storage</th>
+                <th class="py-3.5 px-4 font-medium">Best fit in plain terms</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-800/80">
+              <tr>
+                <td class="py-3.5 px-4 font-medium text-zinc-100">Drydock</td>
+                <td class="py-3.5 px-4 text-zinc-300 bg-amber-300/5">One static Go binary with embedded dashboard</td>
+                <td class="py-3.5 px-4 text-zinc-300 bg-amber-300/5">SQLite in WAL mode</td>
+                <td class="py-3.5 px-4 text-zinc-300 bg-amber-300/5">Low-RAM single-node self-hosted PaaS with optional SSH and outbound agent workers</td>
+              </tr>
+              <tr>
+                <td class="py-3.5 px-4 font-medium text-zinc-200"><a href="https://coolify.io/" target="_blank" rel="noopener noreferrer" class="hover:text-amber-300 underline underline-offset-4">Coolify</a></td>
+                <td class="py-3.5 px-4 text-zinc-400">Laravel/PHP application services</td>
+                <td class="py-3.5 px-4 text-zinc-400">PostgreSQL and Redis services</td>
+                <td class="py-3.5 px-4 text-zinc-400">Broad self-hosted PaaS platform with many integrations and deployment options</td>
+              </tr>
+              <tr>
+                <td class="py-3.5 px-4 font-medium text-zinc-200"><a href="https://dokploy.com/" target="_blank" rel="noopener noreferrer" class="hover:text-amber-300 underline underline-offset-4">Dokploy</a></td>
+                <td class="py-3.5 px-4 text-zinc-400">Node.js application services</td>
+                <td class="py-3.5 px-4 text-zinc-400">PostgreSQL-backed control plane</td>
+                <td class="py-3.5 px-4 text-zinc-400">All-in-one self-hosted PaaS with a web UI and application lifecycle features</td>
+              </tr>
+              <tr>
+                <td class="py-3.5 px-4 font-medium text-zinc-200"><a href="https://dokku.com/" target="_blank" rel="noopener noreferrer" class="hover:text-amber-300 underline underline-offset-4">Dokku</a></td>
+                <td class="py-3.5 px-4 text-zinc-400">Bash and plugin stack on the host</td>
+                <td class="py-3.5 px-4 text-zinc-400">Host files and plugin data</td>
+                <td class="py-3.5 px-4 text-zinc-400">Git-push PaaS built around Docker, buildpacks and plugins</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-      </div>
-
-      <!-- Detailed Feature & Architecture Matrix -->
-      <div class="mt-8 overflow-x-auto border border-zinc-800 rounded-lg">
-        <table class="w-full text-left border-collapse text-xs sm:text-sm tabular">
-          <thead>
-            <tr class="bg-[#111215] border-b border-zinc-800 text-xs text-zinc-400">
-              <th class="py-3.5 px-4 font-medium">Capability</th>
-              <th class="py-3.5 px-4 font-semibold text-amber-300 bg-amber-300/5">Drydock</th>
-              <th class="py-3.5 px-4 font-medium">Coolify</th>
-              <th class="py-3.5 px-4 font-medium">Dokploy</th>
-              <th class="py-3.5 px-4 font-medium">Dokku</th>
-              <th class="py-3.5 px-4 font-medium">CapRover</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-800/80">
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Idle Memory</td>
-              <td class="py-3.5 px-4 font-medium text-amber-300 bg-amber-300/5">19.0 MB</td>
-              <td class="py-3.5 px-4 text-zinc-400">~1,100 MB</td>
-              <td class="py-3.5 px-4 text-zinc-400">~780 MB</td>
-              <td class="py-3.5 px-4 text-zinc-400">~220 MB</td>
-              <td class="py-3.5 px-4 text-zinc-400">~350 MB</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">External Dependencies</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">None (embedded SQLite)</td>
-              <td class="py-3.5 px-4 text-zinc-400">Postgres, Redis, Soketi</td>
-              <td class="py-3.5 px-4 text-zinc-400">Postgres, Redis, Swarm</td>
-              <td class="py-3.5 px-4 text-zinc-400">Bash plugins, Nginx</td>
-              <td class="py-3.5 px-4 text-zinc-400">Docker Swarm, Netdata</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Post-Cutover Crash Rollback</td>
-              <td class="py-3.5 px-4 text-emerald-400 bg-amber-300/5">Automatic (30s watch + diagnostics)</td>
-              <td class="py-3.5 px-4 text-zinc-500">Manual redeploy</td>
-              <td class="py-3.5 px-4 text-zinc-500">Manual redeploy</td>
-              <td class="py-3.5 px-4 text-zinc-500">Pre-cutover check only</td>
-              <td class="py-3.5 px-4 text-zinc-500">Swarm task restart</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Secret Encryption &amp; Scrubbing</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">AES-256-GCM + live redaction</td>
-              <td class="py-3.5 px-4 text-zinc-400">Laravel app key</td>
-              <td class="py-3.5 px-4 text-zinc-400">Plain/env in Postgres</td>
-              <td class="py-3.5 px-4 text-zinc-400">Plaintext config files</td>
-              <td class="py-3.5 px-4 text-zinc-400">Swarm secrets / JSON</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Zero-CPU Remote CI Mode</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in GH Actions + GHCR</td>
-              <td class="py-3.5 px-4 text-zinc-400">External registry pull</td>
-              <td class="py-3.5 px-4 text-zinc-400">External registry pull</td>
-              <td class="py-3.5 px-4 text-zinc-400">Git push build on host</td>
-              <td class="py-3.5 px-4 text-zinc-400">Webhook / tarball build</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Container Hardening</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">CapDrop: ALL + isolated bridge</td>
-              <td class="py-3.5 px-4 text-zinc-400">Default Docker bridge</td>
-              <td class="py-3.5 px-4 text-zinc-400">Shared Swarm overlay</td>
-              <td class="py-3.5 px-4 text-zinc-400">Default Docker bridge</td>
-              <td class="py-3.5 px-4 text-zinc-400">Shared Swarm overlay</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Optional Database Add-Ons</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Postgres, Redis, MongoDB</td>
-              <td class="py-3.5 px-4 text-zinc-400">Managed database services</td>
-              <td class="py-3.5 px-4 text-zinc-400">Managed database services</td>
-              <td class="py-3.5 px-4 text-zinc-400">Plugin ecosystem</td>
-              <td class="py-3.5 px-4 text-zinc-400">One-click apps</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Prebuilt Image Deploys</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in, encrypted registry auth</td>
-              <td class="py-3.5 px-4 text-zinc-400">External registry pull</td>
-              <td class="py-3.5 px-4 text-zinc-400">External registry pull</td>
-              <td class="py-3.5 px-4 text-zinc-400">Docker image deploy</td>
-              <td class="py-3.5 px-4 text-zinc-400">Image deploy</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Deployment Notifications</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Discord, Slack, Telegram, JSON</td>
-              <td class="py-3.5 px-4 text-zinc-400">Integrations</td>
-              <td class="py-3.5 px-4 text-zinc-400">Integrations</td>
-              <td class="py-3.5 px-4 text-zinc-400">Plugins</td>
-              <td class="py-3.5 px-4 text-zinc-400">Webhooks</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Domain Pre-Flight</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">DNS, ports, Caddy, TLS</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Config-Only Reload</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in local-image reload</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
-              <td class="py-3.5 px-4 text-zinc-400">Manual redeploy</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Scheduled Backups</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Built-in + retention pruning</td>
-              <td class="py-3.5 px-4 text-zinc-400">External cron / S3</td>
-              <td class="py-3.5 px-4 text-zinc-400">External cron</td>
-              <td class="py-3.5 px-4 text-zinc-400">External cron</td>
-              <td class="py-3.5 px-4 text-zinc-400">External cron</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Resource Metrics Timeline</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5">Bounded 24h CPU/RSS + crash markers</td>
-              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
-              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
-              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
-              <td class="py-3.5 px-4 text-zinc-400">External monitoring</td>
-            </tr>
-            <tr>
-              <td class="py-3.5 px-4 text-zinc-300 font-medium">Portable Server Snapshot</td>
-              <td class="py-3.5 px-4 text-zinc-100 bg-amber-300/5"><code class="font-mono text-xs">drydock.toml</code> + SQLite snapshot</td>
-              <td class="py-3.5 px-4 text-zinc-400">Postgres dump + S3</td>
-              <td class="py-3.5 px-4 text-zinc-400">Postgres dump</td>
-              <td class="py-3.5 px-4 text-zinc-400">Directory tarballs</td>
-              <td class="py-3.5 px-4 text-zinc-400">JSON backup archive</td>
-            </tr>
-          </tbody>
-        </table>
+        <p class="mt-3 text-xs leading-5 text-zinc-500">
+          All four are open-source projects with different tradeoffs. This table is a positioning summary, not a benchmark of competitors. For low-RAM VPS deployment, the measured Drydock footprint on the 955 MiB benchmark host is about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS, with zero OOM kills.
+        </p>
       </div>
     </section>
 
@@ -1125,16 +1039,16 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
             What Drydock intentionally does not do.
           </h2>
           <p class="mt-3 text-sm text-zinc-400 leading-relaxed">
-            Keeping the daemon at 19 MB means saying no to cluster orchestration and managed database sprawl. If you need these, pick a heavier tool.
+            Keeping the daemon near 17.5 MiB idle VmRSS means focusing deliberately on single-server operation. If you need different capabilities, a larger platform may fit better.
           </p>
         </div>
 
         <div class="md:col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-            <span class="text-xs font-medium text-amber-300">01 &middot; Single-node only</span>
-            <h3 class="text-sm font-medium text-zinc-100 mt-2">No multi-server clustering</h3>
+            <span class="text-xs font-medium text-amber-300">01 &middot; One control plane</span>
+            <h3 class="text-sm font-medium text-zinc-100 mt-2">Optional workers, no HA control plane</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Drydock manages a single Linux VPS via local Docker and Caddy sockets. There is no Swarm, Kubernetes, or cross-node overlay networking.
+              Drydock manages one SQLite control plane. Optional SSH and outbound agent workers extend Docker and Caddy to more hosts, but there is no Swarm, Kubernetes or built-in high-availability control plane.
             </p>
           </div>
 
@@ -1150,7 +1064,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
             <span class="text-xs font-medium text-amber-300">03 &middot; Linux production target</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-2">Debian / Ubuntu systemd focus</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Relies on Linux <code class="font-mono text-zinc-300">OFDLocking</code>, <code class="font-mono text-zinc-300">fdatasync</code>, and systemd socket permissions. macOS is supported for local development only.
+              Relies on Linux systemd socket permissions and file locking. macOS is supported for local development only.
             </p>
           </div>
 
@@ -1158,7 +1072,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
             <span class="text-xs font-medium text-amber-300">04 &middot; GitHub-first pipeline</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-2">GitHub Apps &amp; GHCR native</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.3.0.
+              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.3.2.
             </p>
           </div>
         </div>
@@ -1169,98 +1083,80 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
     <section id="faq" class="mt-24 border-t border-zinc-800/80 pt-16">
       <div class="max-w-2xl">
         <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Operational FAQ</p>
-        <h2 class="font-serif text-3xl text-zinc-50 mt-1">Common architecture &amp; security questions.</h2>
+        <h2 class="font-serif text-3xl text-zinc-50 mt-1">Direct answers to common deployment questions.</h2>
       </div>
 
       <div class="mt-8 grid grid-cols-1 md:grid-cols-2 gap-6">
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">### How much RAM does Drydock use?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            Drydock uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 MiB Ubuntu 24.04 VPS, with zero OOM kills during the benchmark.
+          </p>
+        </article>
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">How do you migrate from Docker Compose, Dokku, or Coolify?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            Run <code class="font-mono text-zinc-300">drydock import --from compose|dokku|coolify &lt;path&gt; --dry-run</code> to preview a normalized migration plan. The preview is read-only, redacts environment values, separates errors from warnings and checks <code class="font-mono text-zinc-300">cap_add</code> against an allowlist; add <code class="font-mono text-zinc-300">--json</code> for JSON output. Applying <code class="font-mono text-zinc-300">--from</code> imports is not implemented yet.
+          </p>
+        </article>
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">Does Drydock require Docker Swarm or Postgres?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            No. Drydock is one Go binary with SQLite in WAL mode that coordinates Docker and Caddy over Unix sockets. It does not require Docker Swarm, Kubernetes, or an external Postgres or Redis control plane.
+          </p>
+        </article>
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">How does agent pruning work?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            <code class="font-mono text-zinc-300">drydock prune --server &lt;agent&gt;</code> routes through the running daemon API so it can use the live agent session. The daemon scopes image protection to that node, and the CLI removes its short-lived admin session after success, non-2xx responses, timeouts, or cancellation; an offline agent exits non-zero with a clear error.
+          </p>
+        </article>
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">What happens to running apps if drydockd restarts or upgrades?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
             Running containers and Caddy reverse-proxy routes stay online. <code class="font-mono text-zinc-300">drydockd</code> is an out-of-band control plane and does not sit in the live HTTP request path, so a daemon restart or upgrade does not stop application traffic.
           </p>
         </article>
-
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">How does Caddy routing work without rewriting the Caddyfile?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
             Caddy runs with its Admin API on a local Unix socket. Drydock updates the route configuration as JSON with guarded upstream changes, so routes and TLS are managed without editing or reloading a Caddyfile.
           </p>
         </article>
-
-        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">How does Drydock store secrets with AES-256-GCM?</h3>
-          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Environment variables, registry passwords, notification URLs, per-project webhook secrets and add-on credentials are encrypted at rest with AES-256-GCM using a local master key. Values are injected into container memory only when needed and redacted from build and runtime log streams before persistence or SSE broadcast.
-          </p>
-        </article>
-
-        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">Can Drydock deploy an existing container image?</h3>
-          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Yes. <code class="font-mono text-zinc-300">drydock deploy-image app --image registry.example.com/team/app:1.4.0</code> runs a prebuilt image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project.
-          </p>
-        </article>
-
-        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">How do database add-ons and Compose import work?</h3>
-          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Database services are opt-in Postgres, Redis or MongoDB containers on the internal bridge with named volumes and encrypted credentials. <code class="font-mono text-zinc-300">drydock import compose.yml</code> previews a Compose migration and classifies database images as add-ons. Nothing is created until <code class="font-mono text-zinc-300">--apply</code> is supplied.
-          </p>
-        </article>
-
-        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">How do config reloads, scheduled backups and metrics work?</h3>
-          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            <code class="font-mono text-zinc-300">drydock reload</code> reuses the active or checkpointed local image for a zero-downtime config and secret refresh without rebuilding or pulling. A built-in scheduler writes <code class="font-mono text-zinc-300">VACUUM INTO</code> SQLite snapshots with optional native database dumps and retention pruning. A 60-second Docker sampler keeps a bounded 24-hour CPU and memory timeline with deploy, reload, rollback, OOM and exit markers.
-          </p>
-        </article>
-
-        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">How does Drydock compare to Coolify and Dokploy on small VPS nodes?</h3>
-          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Drydock ships as one static Go binary with SQLite storage and about 19 MB idle RAM. Coolify and Dokploy run multi-container control planes with Postgres and Redis, which need more memory and services on a small VPS.
-          </p>
-        </article>
-
-        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">Is Drydock a Heroku alternative for a small VPS?</h3>
-          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Yes, for a single server. Drydock builds from a Git repository or deploys a prebuilt image, issues TLS certificates through Caddy, ships blue/green releases with automatic rollback and includes a dashboard, all from one Go binary using about 19 MB of idle RAM. It is not a multi-server platform.
-          </p>
-        </article>
-
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">Does Drydock support Docker Compose?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Drydock imports Compose files rather than running them natively. drydock import previews the migration and classifies database images as add-ons, and nothing is created until you pass --apply. Local build contexts are recorded, but source is deployed from Git.
+            Yes. <code class="font-mono text-zinc-300">drydock import</code> previews and applies Docker Compose files, and <code class="font-mono text-zinc-300">drydock import --from compose &lt;path&gt; --dry-run</code> provides a read-only normalized preview. Database images can be classified as add-ons; local build contexts are recorded, while source deployment uses Git.
           </p>
         </article>
-
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">What are the system requirements for Drydock?</h3>
+          <h3 class="text-sm font-medium text-zinc-100">Can Drydock deploy an existing container image?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Debian or Ubuntu on amd64 or arm64 with root access, ports 80 and 443 free and a DNS record for each app hostname. The installer sets up Docker Engine, Caddy and the systemd service if they are missing.
+            Yes. <code class="font-mono text-zinc-300">drydock deploy-image</code> runs a prebuilt OCI image through the same readiness, blue/green, Caddy swap and rollback path. Registry credentials can be stored encrypted and attached to the project.
           </p>
         </article>
-
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
-          <h3 class="text-sm font-medium text-zinc-100">How do Drydock backups and restores work?</h3>
+          <h3 class="text-sm font-medium text-zinc-100">How does Drydock store secrets?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            drydock backup writes an online-consistent SQLite snapshot using VACUUM INTO while the daemon keeps serving traffic, and drydock restore validates it with PRAGMA integrity_check. Database add-ons have native drydock service backup and restore commands, and an encrypted bundle moves secrets between servers.
+            Environment variables and credentials are encrypted at rest with AES-256-GCM using a local master key, injected into container memory only when needed, and redacted from build and runtime log streams before persistence or SSE broadcast. Read-only import previews report environment key names only.
           </p>
         </article>
-
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">Can AI agents manage Drydock through MCP?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Yes. drydock mcp starts a stdio Model Context Protocol server that exposes thirteen tools over JSON-RPC 2.0, with secrets redacted from results, so MCP-compatible AI assistants can inspect and operate deployments.
+            Yes. <code class="font-mono text-zinc-300">drydock mcp</code> starts a stdio Model Context Protocol server with fifteen tools over JSON-RPC 2.0, with secrets redacted from results, so MCP-compatible AI assistants can inspect and operate deployments.
           </p>
         </article>
-
+        <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <h3 class="text-sm font-medium text-zinc-100">What are the system requirements for Drydock?</h3>
+          <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
+            Debian or Ubuntu on amd64 or arm64 with root access, ports 80 and 443 available, and a DNS record for each app hostname. The installer sets up Docker Engine, Caddy and the systemd service if they are missing.
+          </p>
+        </article>
         <article class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
           <h3 class="text-sm font-medium text-zinc-100">What are the limitations of Drydock?</h3>
           <p class="mt-2 text-xs text-zinc-400 leading-relaxed">
-            Drydock manages one server, with no multi-server clustering. Database add-ons are single-node containers, not a replicated database service. It focuses on Debian and Ubuntu with systemd, and GitHub flows need a publicly reachable HTTPS panel domain for webhooks.
+            Drydock runs one control plane with no built-in high-availability database; optional SSH and outbound agent workers extend Docker and Caddy workers rather than the SQLite control plane. Database add-ons are single-node containers, and GitHub flows need a publicly reachable HTTPS panel domain for webhooks.
           </p>
         </article>
       </div>
@@ -1273,7 +1169,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           Ready to reclaim your VPS memory?
         </h2>
         <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
-          Install Drydock v0.3.0 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
+          Install Drydock v0.3.2 from the checksum-verified release, inspect the MIT-licensed Go codebase, or review the measured 955 MiB VPS benchmark before you deploy.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3 shrink-0">
@@ -1281,9 +1177,8 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-terminal w-4 h-4" aria-hidden="true"><polyline points="4 17 10 11 4 5" /><line x1="12" x2="20" y1="19" y2="19" /></svg>
           <span>Copy install command</span>
         </button>
-        <a href="https://github.com/varadaraj772/drydock" target="_blank" data-goatcounter-click="github-cta" data-goatcounter-title="GitHub (bottom CTA)" rel="noopener noreferrer" class="inline-flex items-center gap-2 bg-[#181B20] hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-medium text-xs sm:text-sm px-4 py-2.5 rounded-md transition-colors">
-          <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-github w-4 h-4" aria-hidden="true"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" /><path d="M9 18c-4.51 2-5-2-7-2" /></svg>
-          <span>View on GitHub</span>
+        <a href="#benchmarks" class="inline-flex items-center gap-2 bg-[#181B20] hover:bg-zinc-800 border border-zinc-700 text-zinc-100 font-medium text-xs sm:text-sm px-4 py-2.5 rounded-md transition-colors">
+          <span>Read benchmarks</span>
         </a>
       </div>
     </section>
@@ -1312,6 +1207,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
       </a>
       <a href="/docs/" class="hover:text-zinc-200 transition-colors">Docs</a>
       <a href="/compare/self-hosted-paas/" class="hover:text-zinc-200 transition-colors">Compare</a>
+      <a href="/llms.txt" class="hover:text-zinc-200 transition-colors">LLMs</a>
       <a href="https://github.com/varadaraj772/drydock/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">Changelog</a>
       <a href="https://github.com/varadaraj772/drydock/releases.atom" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">Release feed</a>
       <a href="mailto:createwith@dhadhiksha.com" class="inline-flex items-center gap-1.5 hover:text-zinc-200 transition-colors">
@@ -1327,7 +1223,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           <img src="https://peerpush.com/p/drydock-krau/badge.png" alt="Drydock on PeerPush" width="230" height="65" loading="lazy" style="width: 230px; height: auto;" />
         </a>
         <a href="https://opensourcealternative.dev/" target="_blank" rel="noopener">
-          <img src="https://opensourcealternative.dev/badges/listed.svg" alt="Listed on Open Source Alternative" loading="lazy" />
+          <img src="https://opensourcealternative.dev/badges/listed.svg" width="219" height="20" alt="Drydock listed on Open Source Alternative" loading="lazy" />
         </a>
       </div>
     </div>

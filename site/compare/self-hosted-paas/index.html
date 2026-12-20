@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Drydock vs Coolify, Dokploy, Dokku and CapRover: Idle Memory and Features</title>
-  <meta name="description" content="Compare Drydock with Coolify, Dokploy, Dokku and CapRover on idle memory, dependencies, rollback, secrets, backups and scope, measured on a small Ubuntu VPS.">
+  <title>Drydock vs Coolify, Dokploy, Dokku and CapRover: Fair Comparison</title>
+  <meta name="description" content="A fair comparison of Drydock with Coolify, Dokploy, Dokku and CapRover for small servers: core stack, control-plane storage, measured Drydock footprint and tradeoffs.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <link rel="canonical" href="https://drydock.varada.me/compare/self-hosted-paas/">
   <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -12,14 +12,20 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Drydock">
-  <meta property="og:title" content="Drydock vs Coolify, Dokploy, Dokku and CapRover: Idle Memory and Features">
-  <meta property="og:description" content="Compare Drydock with Coolify, Dokploy, Dokku and CapRover on idle memory, dependencies, rollback, secrets, backups and scope, measured on a small Ubuntu VPS.">
+  <meta property="og:title" content="Drydock vs Coolify, Dokploy, Dokku and CapRover: Fair Comparison">
+  <meta property="og:description" content="A fair comparison of Drydock with Coolify, Dokploy, Dokku and CapRover for small servers: core stack, control-plane storage, measured Drydock footprint and tradeoffs.">
   <meta property="og:url" content="https://drydock.varada.me/compare/self-hosted-paas/">
   <meta property="og:image" content="https://drydock.varada.me/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Drydock: lightweight self-hosted PaaS in one Go binary, about 17.5 MiB idle RSS">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Drydock vs Coolify, Dokploy, Dokku and CapRover: Idle Memory and Features">
-  <meta name="twitter:description" content="Compare Drydock with Coolify, Dokploy, Dokku and CapRover on idle memory, dependencies, rollback, secrets, backups and scope, measured on a small Ubuntu VPS.">
+  <meta name="twitter:site" content="@TheCoderLlama">
+  <meta name="twitter:creator" content="@TheCoderLlama">
+  <meta name="twitter:title" content="Drydock vs Coolify, Dokploy, Dokku and CapRover: Fair Comparison">
+  <meta name="twitter:description" content="A fair comparison of Drydock with Coolify, Dokploy, Dokku and CapRover for small servers: core stack, control-plane storage, measured Drydock footprint and tradeoffs.">
   <meta name="twitter:image" content="https://drydock.varada.me/og.png">
+  <meta name="twitter:image:alt" content="Drydock: lightweight self-hosted PaaS in one Go binary, about 17.5 MiB idle RSS">
   <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -28,10 +34,10 @@
       "@type": "TechArticle",
       "@id": "https://drydock.varada.me/compare/self-hosted-paas/#article",
       "headline": "Drydock vs Coolify, Dokploy, Dokku and CapRover",
-      "description": "Compare Drydock with Coolify, Dokploy, Dokku and CapRover on idle memory, dependencies, rollback, secrets, backups and scope, measured on a small Ubuntu VPS.",
+      "description": "A fair comparison of Drydock with Coolify, Dokploy, Dokku and CapRover for small servers: core stack, control-plane storage, measured Drydock footprint and tradeoffs.",
       "url": "https://drydock.varada.me/compare/self-hosted-paas/",
       "datePublished": "2026-12-17",
-      "dateModified": "2026-12-17",
+      "dateModified": "2026-12-20",
       "inLanguage": "en",
       "author": {
         "@type": "Person",
@@ -42,7 +48,7 @@
         "@id": "https://drydock.varada.me/#software"
       },
       "isPartOf": {
-        "@id": "https://drydock.varada.me/#software"
+        "@id": "https://drydock.varada.me/#website"
       }
     },
     {
@@ -81,7 +87,7 @@
     <a href="/" class="flex items-center gap-2.5 text-zinc-50 hover:opacity-90 transition-opacity">
       <svg width="24" height="24" viewBox="0 0 120 120" fill="none" aria-hidden="true"><polygon points="75,14 96,26.1 54,50.4 33,38.3" fill="currentColor"/><polygon points="31.5,40.9 52.5,53 52.5,79.6 31.5,67.5" fill="currentColor"/><polygon points="55.5,53 97.5,28.7 97.5,41.3 55.5,65.6" fill="currentColor"/><polygon points="28.5,43.5 28.5,50.4 19,44.9 28.5,39.4" fill="currentColor"/><polygon points="17.5,47.5 28.5,53.9 28.5,71 55.5,86.6 55.5,69 65.5,74.8 65.5,105.5 17.5,77.8" fill="currentColor"/><polygon points="99,44.4 109.5,50.5 68.5,74.2 58,68.1" fill="currentColor"/><polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/></svg>
       <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
-      <span class="text-xs text-zinc-500 ml-1">v0.2.2</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.3.2</span>
     </a>
     <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400" aria-label="Main">
       <a href="/docs/install/" class="hover:text-zinc-100 transition-colors">Install</a>
@@ -91,11 +97,74 @@
     </nav>
   </header>
   <main class="max-w-3xl mx-auto px-6 pt-12 pb-24">
-    <nav aria-label="Breadcrumb" class="text-xs text-zinc-500 mb-6"><a href="/" class="hover:text-zinc-200">Drydock</a> <span class="text-zinc-600">/</span> <span class="text-zinc-400">Drydock vs Coolify, Dokploy, Dokku and CapRover</span></nav>
+    <nav aria-label="Breadcrumb" class="text-xs text-zinc-500 mb-6"><a href="/" class="hover:text-zinc-200">Drydock</a> <span class="text-zinc-600">/</span> <span class="text-zinc-400">Compare</span></nav>
     <h1 class="font-serif text-4xl sm:text-5xl text-zinc-50 leading-tight mb-4">Drydock vs Coolify, Dokploy, Dokku and CapRover</h1>
-    <p class="text-lg text-zinc-400 leading-relaxed mb-8">A feature and footprint comparison for small servers. Figures are the Drydock project's own measurements on Ubuntu 24.04 amd64; check each tool's current version before deciding.</p>
-    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Control-plane idle memory</h2><div class="overflow-x-auto mb-6"><table class="w-full text-sm border border-zinc-800 rounded-md"><thead class="bg-[#111215]"><tr><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Tool</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Stack</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Idle memory</th></tr></thead><tbody><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><strong>Drydock</strong></td><td class="px-3 py-2 text-zinc-300 align-top">Single Go binary + SQLite</td><td class="px-3 py-2 text-zinc-300 align-top">19.0 MB</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Dokku</td><td class="px-3 py-2 text-zinc-300 align-top">Bash + Nginx + Herokuish</td><td class="px-3 py-2 text-zinc-300 align-top">~220 MB</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">CapRover</td><td class="px-3 py-2 text-zinc-300 align-top">Node.js + Docker Swarm + Nginx</td><td class="px-3 py-2 text-zinc-300 align-top">~350 MB</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Dokploy</td><td class="px-3 py-2 text-zinc-300 align-top">Next.js + Postgres + Redis + Traefik</td><td class="px-3 py-2 text-zinc-300 align-top">~780 MB</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Coolify</td><td class="px-3 py-2 text-zinc-300 align-top">Laravel/PHP + Postgres + Redis + Soketi + Traefik</td><td class="px-3 py-2 text-zinc-300 align-top">~1,100 MB</td></tr></tbody></table></div><p class="text-zinc-300 leading-relaxed mb-4">On a 512 MB VPS that leaves over 96% free with Drydock. The Drydock project reports the heavier stacks running out of memory on 512 MB (Dokploy) and 1 GB (Coolify).</p><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Capabilities</h2><div class="overflow-x-auto mb-6"><table class="w-full text-sm border border-zinc-800 rounded-md"><thead class="bg-[#111215]"><tr><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Capability</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Drydock</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Coolify</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Dokploy</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Dokku</th><th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">CapRover</th></tr></thead><tbody><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">External dependencies</td><td class="px-3 py-2 text-zinc-300 align-top">None (embedded SQLite)</td><td class="px-3 py-2 text-zinc-300 align-top">Postgres, Redis, Soketi</td><td class="px-3 py-2 text-zinc-300 align-top">Postgres, Redis, Swarm</td><td class="px-3 py-2 text-zinc-300 align-top">Bash plugins, Nginx</td><td class="px-3 py-2 text-zinc-300 align-top">Docker Swarm, Netdata</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Rollback after cutover</td><td class="px-3 py-2 text-zinc-300 align-top">Automatic (30s watch + diagnostics)</td><td class="px-3 py-2 text-zinc-300 align-top">Manual redeploy</td><td class="px-3 py-2 text-zinc-300 align-top">Manual redeploy</td><td class="px-3 py-2 text-zinc-300 align-top">Pre-cutover check only</td><td class="px-3 py-2 text-zinc-300 align-top">Swarm task restart</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Secrets</td><td class="px-3 py-2 text-zinc-300 align-top">AES-256-GCM + live log redaction</td><td class="px-3 py-2 text-zinc-300 align-top">Laravel app key</td><td class="px-3 py-2 text-zinc-300 align-top">Plain/env in Postgres</td><td class="px-3 py-2 text-zinc-300 align-top">Plaintext config files</td><td class="px-3 py-2 text-zinc-300 align-top">Swarm secrets / JSON</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Container hardening</td><td class="px-3 py-2 text-zinc-300 align-top">CapDrop ALL + isolated bridge</td><td class="px-3 py-2 text-zinc-300 align-top">Default Docker bridge</td><td class="px-3 py-2 text-zinc-300 align-top">Shared Swarm overlay</td><td class="px-3 py-2 text-zinc-300 align-top">Default Docker bridge</td><td class="px-3 py-2 text-zinc-300 align-top">Shared Swarm overlay</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Scheduled backups</td><td class="px-3 py-2 text-zinc-300 align-top">Built-in + retention pruning</td><td class="px-3 py-2 text-zinc-300 align-top">External cron / S3</td><td class="px-3 py-2 text-zinc-300 align-top">External cron</td><td class="px-3 py-2 text-zinc-300 align-top">External cron</td><td class="px-3 py-2 text-zinc-300 align-top">External cron</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Metrics timeline</td><td class="px-3 py-2 text-zinc-300 align-top">Bounded 24h CPU/RSS + crash markers</td><td class="px-3 py-2 text-zinc-300 align-top">External monitoring</td><td class="px-3 py-2 text-zinc-300 align-top">External monitoring</td><td class="px-3 py-2 text-zinc-300 align-top">External monitoring</td><td class="px-3 py-2 text-zinc-300 align-top">External monitoring</td></tr><tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Config-only reload</td><td class="px-3 py-2 text-zinc-300 align-top">Built-in</td><td class="px-3 py-2 text-zinc-300 align-top">Manual redeploy</td><td class="px-3 py-2 text-zinc-300 align-top">Manual redeploy</td><td class="px-3 py-2 text-zinc-300 align-top">Manual redeploy</td><td class="px-3 py-2 text-zinc-300 align-top">Manual redeploy</td></tr></tbody></table></div><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">When Drydock is the wrong choice</h2><p class="text-zinc-300 leading-relaxed mb-4">Drydock keeps its footprint small by saying no to some things. Pick a heavier tool if you need any of these:</p><ul class="list-disc pl-5 space-y-2 text-zinc-300 mb-4"><li><strong>Multiple servers.</strong> Drydock is single-node only: no Swarm, Kubernetes or cross-node networking.</li><li><strong>Replicated databases.</strong> Its Postgres, Redis and MongoDB add-ons are single-node containers with logical backups.</li><li><strong>Non-Linux production.</strong> The production target is Debian or Ubuntu with systemd. macOS is for local development only.</li><li><strong>GitLab or Gitea pipelines.</strong> The pipeline is GitHub-first; GitLab and Gitea webhooks are not supported in v0.2.2.</li></ul><h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">When it fits</h2><p class="text-zinc-300 leading-relaxed mb-4">One VPS, a handful of apps, and little spare memory: a small cloud instance, a home server or an ARM board. You get Git or image deploys, blue/green releases, automatic rollback, notifications and backups from a single binary. Start with the <a href="/docs/install/" class="text-amber-300 hover:underline">install guide</a>.</p>
-    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Keep reading</h2><ul class="list-disc pl-5 space-y-2 text-zinc-300"><li><a href="/docs/install/" class="text-amber-300 hover:underline">Install Drydock on a VPS</a></li><li><a href="/docs/zero-downtime-deploys/" class="text-amber-300 hover:underline">Zero-downtime deploys and automatic rollback</a></li><li><a href="/docs/security/" class="text-amber-300 hover:underline">Security model</a></li></ul>
+    <p class="text-lg text-zinc-400 leading-relaxed mb-8">A fair, factual comparison for small-server teams. Drydock is optimized for one low-RAM VPS with SQLite and optional SSH or outbound agent workers. Coolify, Dokploy, Dokku and CapRover each cover broader or different self-hosted PaaS workflows; check each project's current documentation before choosing.</p>
+
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Drydock measured footprint</h2>
+    <div class="overflow-x-auto mb-6">
+      <table class="w-full text-sm border border-zinc-800 rounded-md">
+        <thead class="bg-[#111215]">
+          <tr>
+            <th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Metric</th>
+            <th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Measured on the 955 MiB Ubuntu 24.04 VPS</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><strong>drydockd idle VmRSS</strong></td><td class="px-3 py-2 text-zinc-300 align-top">~17.5 MiB</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">drydockd peak VmRSS (VmHWM)</td><td class="px-3 py-2 text-zinc-300 align-top">~17.8 MiB</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">OOM kills</td><td class="px-3 py-2 text-zinc-300 align-top">0</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">uptime-kuma template deploy</td><td class="px-3 py-2 text-zinc-300 align-top">48.3s</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Config-only reload / crash rollback</td><td class="px-3 py-2 text-zinc-300 align-top">39.6s / 3.4s</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top">Backup / local prune dry-run</td><td class="px-3 py-2 text-zinc-300 align-top">0.032s / 0.073s</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-zinc-300 leading-relaxed mb-4">Benchmark data was collected on Drydock v0.3.1 (schema v11); v0.3.2 adds the daemon-routed agent prune fix. Single-node mode has been verified live on the 955 MiB host with zero OOM kills. <code class="font-mono text-[0.85em] text-amber-200/90">mode="agent"</code> has been verified on local loopback; a real second-VPS cross-host SSH/WAN test is still pending. Full tables are in <a href="https://github.com/varadaraj772/drydock/blob/main/docs/BENCHMARKS.md" class="text-amber-300 hover:underline">docs/BENCHMARKS.md</a>.</p>
+    <p class="text-zinc-400 leading-relaxed mb-4 text-sm">No competitor memory figures are claimed here. Memory and feature requirements vary by version, enabled services and workload; measure on your own hardware.</p>
+
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Compare at a glance</h2>
+    <div class="overflow-x-auto mb-6">
+      <table class="w-full text-sm border border-zinc-800 rounded-md">
+        <thead class="bg-[#111215]">
+          <tr>
+            <th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Project</th>
+            <th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Core stack</th>
+            <th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Control-plane storage</th>
+            <th scope="col" class="text-left font-medium text-zinc-100 px-3 py-2">Best fit in plain terms</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><strong>Drydock</strong></td><td class="px-3 py-2 text-zinc-300 align-top">One static Go binary with embedded dashboard</td><td class="px-3 py-2 text-zinc-300 align-top">SQLite in WAL mode</td><td class="px-3 py-2 text-zinc-300 align-top">Low-RAM single-node self-hosted PaaS with optional SSH and outbound agent workers</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><a href="https://coolify.io/" class="text-amber-300 hover:underline" target="_blank" rel="noopener noreferrer">Coolify</a></td><td class="px-3 py-2 text-zinc-300 align-top">Laravel/PHP application services</td><td class="px-3 py-2 text-zinc-300 align-top">PostgreSQL and Redis services</td><td class="px-3 py-2 text-zinc-300 align-top">Broad self-hosted PaaS platform with many integrations and deployment options</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><a href="https://dokploy.com/" class="text-amber-300 hover:underline" target="_blank" rel="noopener noreferrer">Dokploy</a></td><td class="px-3 py-2 text-zinc-300 align-top">Node.js application services</td><td class="px-3 py-2 text-zinc-300 align-top">PostgreSQL-backed control plane</td><td class="px-3 py-2 text-zinc-300 align-top">All-in-one self-hosted PaaS with a web UI and application lifecycle features</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><a href="https://dokku.com/" class="text-amber-300 hover:underline" target="_blank" rel="noopener noreferrer">Dokku</a></td><td class="px-3 py-2 text-zinc-300 align-top">Bash and plugin stack on the host</td><td class="px-3 py-2 text-zinc-300 align-top">Host files and plugin data</td><td class="px-3 py-2 text-zinc-300 align-top">Git-push PaaS built around Docker, buildpacks and plugins</td></tr>
+          <tr class="border-t border-zinc-800"><td class="px-3 py-2 text-zinc-300 align-top"><a href="https://caprover.com/" class="text-amber-300 hover:underline" target="_blank" rel="noopener noreferrer">CapRover</a></td><td class="px-3 py-2 text-zinc-300 align-top">Node.js and Docker Swarm stack</td><td class="px-3 py-2 text-zinc-300 align-top">Host files and JSON configuration</td><td class="px-3 py-2 text-zinc-300 align-top">Web UI PaaS built on Docker Swarm with one-click apps</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="text-zinc-300 leading-relaxed mb-4">All five are open-source projects with different tradeoffs. This table is a positioning summary, not a benchmark of competitors. Drydock's measured advantage on the 955 MiB benchmark host is about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS, with zero OOM kills.</p>
+
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">When Drydock is not the right fit</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">Drydock keeps its footprint small by focusing on one control plane. A different tool may fit better if you need:</p>
+    <ul class="list-disc pl-5 space-y-2 text-zinc-300 mb-4">
+      <li><strong>High-availability control plane.</strong> Drydock has one SQLite control plane. Optional SSH and outbound agent workers extend Docker and Caddy workers, not high-availability SQLite.</li>
+      <li><strong>Replicated databases.</strong> Postgres, Redis and MongoDB add-ons are single-node containers with logical backups.</li>
+      <li><strong>Non-Linux production.</strong> The production target is Debian or Ubuntu with systemd. macOS is for local development only.</li>
+      <li><strong>GitLab or Gitea pipelines.</strong> The pipeline is GitHub-first; GitLab and Gitea webhooks are not supported in v0.3.2.</li>
+      <li><strong>Automated migration apply for Dokku or Coolify.</strong> Read-only <code class="font-mono text-[0.85em] text-amber-200/90">drydock import --from</code> previews are available now, while <code class="font-mono text-[0.85em] text-amber-200/90">--apply</code> for those sources is not implemented yet.</li>
+    </ul>
+
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">When it fits</h2>
+    <p class="text-zinc-300 leading-relaxed mb-4">One VPS, a handful of apps and little spare memory: a small cloud instance, a home server or an ARM board. You get Git or image deploys, blue/green releases, automatic rollback, notifications, backups, a stdio MCP server and read-only dry-run previews for Compose, Dokku and Coolify migrations from one Go binary. Start with the <a href="/docs/install/" class="text-amber-300 hover:underline">install guide</a> or preview a migration in the <a href="/docs/compose-import/" class="text-amber-300 hover:underline">import guide</a>.</p>
+
+    <h2 class="font-serif text-2xl text-zinc-50 mt-12 mb-4">Keep reading</h2>
+    <ul class="list-disc pl-5 space-y-2 text-zinc-300">
+      <li><a href="/docs/install/" class="text-amber-300 hover:underline">Install Drydock on a VPS</a></li>
+      <li><a href="/docs/zero-downtime-deploys/" class="text-amber-300 hover:underline">Zero-downtime deploys and automatic rollback</a></li>
+      <li><a href="/docs/compose-import/" class="text-amber-300 hover:underline">Import Compose, Dokku and Coolify with dry-run previews</a></li>
+      <li><a href="/docs/security/" class="text-amber-300 hover:underline">Security model</a></li>
+    </ul>
   </main>
   <footer class="max-w-5xl mx-auto px-6 py-10 border-t border-zinc-800/80 flex flex-wrap items-center justify-between gap-4 text-xs text-zinc-500">
     <span>Drydock &middot; MIT License</span>
@@ -103,6 +172,7 @@
       <a href="/" class="hover:text-zinc-200 transition-colors">Home</a>
       <a href="/docs/" class="hover:text-zinc-200 transition-colors">Docs</a>
       <a href="https://github.com/varadaraj772/drydock" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">GitHub</a>
+      <a href="/llms.txt" class="hover:text-zinc-200 transition-colors">LLMs</a>
       <a href="https://github.com/varadaraj772/drydock/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer" class="hover:text-zinc-200 transition-colors">Changelog</a>
     </div>
   </footer>

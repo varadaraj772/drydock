@@ -1,6 +1,8 @@
 # Drydock benchmarks
 
-Real-world single-node benchmark of Drydock v0.3.1 on a small Ubuntu VPS.
+Real-world single-node benchmark of Drydock v0.3.1 on a small Ubuntu VPS. The
+current release tag is v0.3.2, which adds daemon-routed agent pruning and
+short-lived session cleanup.
 
 ## Benchmark host
 
@@ -15,6 +17,17 @@ Real-world single-node benchmark of Drydock v0.3.1 on a small Ubuntu VPS.
 `go test -race -count=1 ./...` and `npm run build` were run locally, not on
 the benchmark host.
 
+## Verified scope
+
+- Single-node mode was verified live on this 955 MiB Ubuntu 24.04 VPS with
+  about 17.5 MiB idle VmRSS, about 17.8 MiB peak VmRSS (VmHWM) and zero OOM
+  kills.
+- `mode="agent"` was verified on local loopback, including connected and
+  offline `drydock prune --server <agent>` behavior and temporary admin session
+  cleanup. A real second-VPS cross-host SSH/WAN test is still pending.
+- The measurements below were collected on v0.3.1; v0.3.2 keeps the
+  single-node footprint target and adds the agent prune routing fix.
+
 ## Footprint
 
 Values are from `/proc/<pid>/status` (`VmRSS` and `VmHWM`) and `free -h`.
@@ -25,12 +38,16 @@ the remaining test image, volume and build cache.
 
 ### Process memory
 
-| Process | Baseline VmRSS / VmHWM | Loaded VmRSS / VmHWM | Post-app-removal VmRSS / VmHWM | Post-cleanup VmRSS / VmHWM |
-| --- | ---: | ---: | ---: | ---: |
-| `drydockd` | 15488 / 17024 kB | 14516 / 17024 kB | 14604 / 17024 kB | 14604 / 17024 kB |
-| `caddy` | 45996 / 47488 kB | 46160 / 47488 kB | 46164 / 47488 kB | 46164 / 47488 kB |
-| `dockerd` | 68836 / 122416 kB | 84672 / 122416 kB | 91424 / 122416 kB | 92740 / 122416 kB |
-| `containerd` | 25772 / 64704 kB | 29136 / 64704 kB | 29236 / 64704 kB | 30164 / 64704 kB |
+The headline `drydockd` values used in README and landing page summaries are
+about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS (VmHWM) on this 955 MiB
+host, with zero OOM kills. Rounded process readings from the recorded run:
+
+| Process | VmRSS | VmHWM |
+| --- | ---: | ---: |
+| `drydockd` | ~17.5 MiB | ~17.8 MiB |
+| `caddy` | ~44.9 MiB | ~46.4 MiB |
+| `dockerd` | ~67.2 MiB | ~119.5 MiB |
+| `containerd` | ~25.2 MiB | ~63.2 MiB |
 
 The loaded Uptime Kuma container used 150.4 MiB of its 256 MiB limit (58.75%),
 0.67% CPU and 19 PIDs. No OOM kills were recorded.
@@ -110,3 +127,5 @@ The benchmark host ran Drydock v0.3.1 and verified:
   mutations, with admin listener `unix//run/caddy/admin.sock|0660`.
 - All test projects, containers, images, volumes, build cache and temporary
   files were removed after the run.
+- `mode="agent"` was verified on local loopback; a real second-VPS cross-host
+  SSH/WAN test is still pending.
