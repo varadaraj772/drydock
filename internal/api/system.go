@@ -26,7 +26,8 @@ func (s *Server) handleSystemPrune(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	report, err := prune.Run(r.Context(), s.db, prune.NewDockerRuntime(s.docker), prune.Options{
-		DryRun: req.DryRun, IncludeBuildCache: req.IncludeBuildCache, Logger: s.log,
+		DryRun: req.DryRun, IncludeBuildCache: req.IncludeBuildCache,
+		ServerID: "local", Logger: s.log,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "report": report})

@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +178,41 @@ func TestAgentConnectTokenValidation(t *testing.T) {
 	defer server.Close()
 	wsURL := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/agent/connect"
 
+	for _, tc := range []struct {
+		name   string
+		header string
+	}{
+		{"missing", ""},
+		{"malformed scheme", "Basic abc"},
+		{"missing token", "Bearer"},
+		{"blank token", "Bearer    "},
+		{"wrong token", "Bearer wrong-token"},
+		{"malformed token", "Bearer !!!not-a-token!!!"},
+		{"missing separator", "Bearer" + created.JoinToken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, server.URL+"/api/agent/connect", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", resp.StatusCode)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			if !strings.Contains(string(body), "error") {
+				t.Fatalf("unauthorized body = %s", body)
+			}
+		})
+	}
+
 	_, resp, err := websocket.DefaultDialer.Dial(wsURL, http.Header{
 		"Authorization": []string{"Bearer wrong-token"},
 	})
@@ -215,5 +252,146 @@ func TestAgentConnectTokenValidation(t *testing.T) {
 	}
 	if _, ok := nodes.Lookup(created.Server.ID); ok {
 		t.Fatal("agent node remained registered after disconnect")
+	}
+}
+
+func TestAgentReconnectReplacesStaleSessionsAndCleansUp(t *testing.T) {
+	root, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var nodes *node.Manager
+	env := newEnv(t, func(database *db.DB, manager *secrets.Manager, opts *api.Options) {
+		nodes = node.NewManager(node.Options{
+			DB: database, Secrets: manager, RootCtx: root,
+			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
+		opts.Nodes = nodes
+	})
+	t.Cleanup(func() { _ = nodes.Close() })
+	rec := env.request(t, http.MethodPost, "/api/servers", map[string]any{
+		"name": "agent-reconnect", "mode": "agent",
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create agent server = %d %s", rec.Code, rec.Body.String())
+	}
+	var created struct {
+		Server struct {
+			ID string `json:"id"`
+		} `json:"server"`
+		JoinToken string `json:"join_token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(env.handler)
+	workerCtx, workerCancel := context.WithCancel(context.Background())
+	defer workerCancel()
+	workerErr := make(chan error, 1)
+	go func() {
+		workerErr <- node.RunAgent(workerCtx, node.AgentOptions{
+			JoinToken: created.JoinToken, ControlPlaneURL: server.URL,
+			DockerSocket: filepath.Join(t.TempDir(), "unused-docker.sock"),
+			CaddySocket:  filepath.Join(t.TempDir(), "unused-caddy.sock"),
+			Logger:       slog.New(slog.NewTextHandler(io.Discard, nil)),
+			MinBackoff:   20 * time.Millisecond, MaxBackoff: 80 * time.Millisecond,
+		})
+	}()
+	waitForClient := func(timeout time.Duration, not node.NodeClient) node.NodeClient {
+		t.Helper()
+		deadline := time.Now().Add(timeout)
+		for time.Now().Before(deadline) {
+			if client, ok := nodes.Lookup(created.Server.ID); ok && client != not {
+				return client
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for control-plane agent registration")
+		return nil
+	}
+	_ = waitForClient
+	first, ok := nodes.Lookup(created.Server.ID)
+	if !ok {
+		// wait until registered
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if first, ok = nodes.Lookup(created.Server.ID); ok {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	if !ok {
+		t.Fatal("agent did not register on control plane")
+	}
+	current := first
+	for cycle := 0; cycle < 3; cycle++ {
+		agent, ok := current.(*node.AgentNode)
+		if !ok {
+			t.Fatalf("registered client type = %T", current)
+		}
+		if err := agent.Close(); err != nil {
+			t.Fatalf("close cycle %d: %v", cycle, err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		var next node.NodeClient
+		for time.Now().Before(deadline) {
+			if candidate, found := nodes.Lookup(created.Server.ID); found && candidate != current {
+				next = candidate
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if next == nil {
+			t.Fatalf("cycle %d: agent did not reconnect", cycle)
+		}
+		select {
+		case <-agent.Done():
+		default:
+			t.Fatalf("cycle %d: stale agent session was not closed", cycle)
+		}
+		current = next
+	}
+	// The token is only shown on initial creation; subsequent API listings redact it.
+	rec = env.request(t, http.MethodGet, "/api/servers", nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), created.JoinToken) ||
+		strings.Contains(rec.Body.String(), "agent_token_hash") {
+		t.Fatalf("server list leaked agent token after reconnect: %s", rec.Body.String())
+	}
+
+	workerCancel()
+	select {
+	case err := <-workerErr:
+		if err != nil {
+			t.Fatalf("worker returned error on cancellation: %v", err)
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("agent worker did not stop")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := nodes.Lookup(created.Server.ID); !ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, ok := nodes.Lookup(created.Server.ID); ok {
+		t.Fatal("agent session remained registered after worker stopped")
+	}
+	server.Close()
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		stored, err := env.db.GetServer(context.Background(), created.Server.ID)
+		if err == nil && stored.Status == db.ServerStatusOffline {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stored, err := env.db.GetServer(context.Background(), created.Server.ID)
+	if err != nil || stored.Status != db.ServerStatusOffline || stored.LastSeenAt.IsZero() {
+		t.Fatalf("agent server final status = %+v err=%v", stored, err)
+	}
+	// Wait briefly for hijacked handlers and reconnect goroutines to unwind.
+	time.Sleep(100 * time.Millisecond)
+	if count := runtime.NumGoroutine(); count > 200 {
+		t.Fatalf("goroutine count unexpectedly high after reconnect cleanup: %d", count)
 	}
 }

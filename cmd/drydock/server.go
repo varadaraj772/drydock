@@ -282,7 +282,7 @@ func removeServerRecord(ctx context.Context, database *db.DB, server *db.Server,
 		return err
 	}
 	if count > 0 {
-		return fmt.Errorf("server %s still has %d assigned projects", server.Name, count)
+		return fmt.Errorf("server %s still has %d assigned projects; reassign or delete them before removal", server.Name, count)
 	}
 	if nodes != nil {
 		if err := nodes.Remove(server.ID); err != nil {

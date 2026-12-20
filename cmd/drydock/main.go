@@ -547,6 +547,7 @@ func pruneCmd(cfg config.Config, args []string) error {
 	var pruneRuntime prune.Runtime
 	var dockerClient *docker.Client
 	var remoteNodeManager *node.Manager
+	pruneServerID := db.ServerModeLocal
 	if target == "" || target == db.ServerModeLocal {
 		dockerClient, err = docker.New()
 		if err != nil {
@@ -584,9 +585,10 @@ func pruneCmd(cfg config.Config, args []string) error {
 			return err
 		}
 		pruneRuntime = prune.NewDockerRuntime(remoteDocker)
+		pruneServerID = serverID
 	}
 	report, err := prune.Run(ctx, database, pruneRuntime, prune.Options{
-		DryRun: *dryRun, IncludeBuildCache: *includeCache, Logger: logger,
+		DryRun: *dryRun, IncludeBuildCache: *includeCache, ServerID: pruneServerID, Logger: logger,
 	})
 	if *dryRun {
 		fmt.Printf("prune dry run: dangling_images=%d reclaimable_bytes=%d protected_images=%d (no changes made)\n",

@@ -715,3 +715,32 @@ func contains(values []string, want string) bool {
 	}
 	return false
 }
+
+func TestDeployUsesLocalNodeResolver(t *testing.T) {
+	d := newDB(t)
+	f := setupFixture(t, d, false)
+	project, err := d.GetProject(context.Background(), f.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.ServerID = db.ServerModeLocal
+	if err := d.UpdateProject(context.Background(), project); err != nil {
+		t.Fatal(err)
+	}
+	rt := &fakeRuntime{}
+	px := &fakeProxy{}
+	resolver := &fakeNodeResolver{runtime: rt, proxy: px}
+	e := testEngine(d, rt, px, nil, fakeProber{})
+	e.Runtime = nil
+	e.Proxy = nil
+	e.Nodes = resolver
+	dep, err := e.Deploy(context.Background(), deploy.Request{
+		ProjectID: f.project.ID, DeploymentID: f.current.ID,
+	})
+	if err != nil {
+		t.Fatalf("local deploy via resolver: %v", err)
+	}
+	if dep.Status != db.DeployActive || resolver.serverID != db.ServerModeLocal {
+		t.Fatalf("local deploy status=%s resolved=%q", dep.Status, resolver.serverID)
+	}
+}

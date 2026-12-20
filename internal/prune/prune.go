@@ -51,6 +51,7 @@ type Runtime interface {
 type Options struct {
 	DryRun            bool
 	IncludeBuildCache bool
+	ServerID          string
 	Logger            *slog.Logger
 }
 
@@ -79,7 +80,7 @@ func Run(ctx context.Context, store Store, runtime Runtime, opts Options) (Repor
 	if store == nil || runtime == nil {
 		return report, errors.New("prune: store and runtime are required")
 	}
-	protectedIDs, protectedRefs, err := protectedImages(ctx, store, runtime)
+	protectedIDs, protectedRefs, err := protectedImages(ctx, store, runtime, opts.ServerID)
 	if err != nil {
 		return report, err
 	}
@@ -152,9 +153,13 @@ func Run(ctx context.Context, store Store, runtime Runtime, opts Options) (Repor
 	return report, errors.Join(errs...)
 }
 
-func protectedImages(ctx context.Context, store Store, runtime Runtime) (map[string]struct{}, map[string]struct{}, error) {
+func protectedImages(ctx context.Context, store Store, runtime Runtime, serverID string) (map[string]struct{}, map[string]struct{}, error) {
 	ids := make(map[string]struct{})
 	refs := make(map[string]struct{})
+	targetServer := strings.TrimSpace(serverID)
+	if targetServer == "" {
+		targetServer = db.ServerModeLocal
+	}
 	addID := func(value string) {
 		value = strings.TrimSpace(value)
 		if value != "" {
@@ -173,6 +178,13 @@ func protectedImages(ctx context.Context, store Store, runtime Runtime) (map[str
 	}
 	for i := range projects {
 		p := &projects[i]
+		projectServer := strings.TrimSpace(p.ServerID)
+		if projectServer == "" {
+			projectServer = db.ServerModeLocal
+		}
+		if projectServer != targetServer {
+			continue
+		}
 		addID(p.PreviousHealthyImageID)
 		addRef(p.PreviousHealthyImageRef)
 		active, err := store.ActiveDeployment(ctx, p.ID)
@@ -184,12 +196,14 @@ func protectedImages(ctx context.Context, store Store, runtime Runtime) (map[str
 			addRef(active.ImageRef)
 		}
 	}
-	services, err := store.ListServices(ctx)
-	if err != nil {
-		return nil, nil, fmt.Errorf("prune: list services: %w", err)
-	}
-	for i := range services {
-		addRef(services[i].Image)
+	if targetServer == db.ServerModeLocal {
+		services, err := store.ListServices(ctx)
+		if err != nil {
+			return nil, nil, fmt.Errorf("prune: list services: %w", err)
+		}
+		for i := range services {
+			addRef(services[i].Image)
+		}
 	}
 	containers, err := runtime.ListContainers(ctx, true)
 	if err != nil {

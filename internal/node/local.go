@@ -73,6 +73,13 @@ func (l *LocalNode) Health(ctx context.Context) (NodeStatus, error) {
 		return statusFor("local", "local", db.ServerModeLocal, db.ServerStatusOffline,
 			errors.New("local node is not configured"))
 	}
+	l.mu.Lock()
+	closed := l.closed
+	l.mu.Unlock()
+	if closed {
+		return statusFor(l.id, l.name, db.ServerModeLocal, db.ServerStatusOffline,
+			errors.New("local node is closed"))
+	}
 	if l.docker == nil {
 		return statusFor(l.id, l.name, db.ServerModeLocal, db.ServerStatusOffline,
 			errors.New("local Docker client is not configured"))

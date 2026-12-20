@@ -196,6 +196,9 @@ func (n *SSHNode) dialUnix(ctx context.Context, path string) (net.Conn, error) {
 			lastErr = res.err
 			n.dropEntry(entry)
 		case <-ctx.Done():
+			// Close the pooled client to unblock the pending channel dial and
+			// avoid leaking the helper goroutine on caller cancellation.
+			n.dropEntry(entry)
 			return nil, ctx.Err()
 		}
 	}
@@ -224,10 +227,24 @@ func (n *SSHNode) ensureEntry(ctx context.Context) (*sshEntry, error) {
 	if err != nil {
 		return nil, fmt.Errorf("node: dial ssh %s: %w", addr, err)
 	}
+	// Bound the handshake independently of the caller context; the watcher
+	// below closes raw as soon as ctx is canceled or its deadline expires.
 	_ = raw.SetDeadline(time.Now().Add(n.cfg.DialTimeout))
+	handshakeDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = raw.Close()
+		case <-handshakeDone:
+		}
+	}()
 	conn, chans, reqs, err := ssh.NewClientConn(raw, addr, n.client)
+	close(handshakeDone)
 	if err != nil {
 		_ = raw.Close()
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("node: ssh handshake %s: %w", addr, ctxErr)
+		}
 		return nil, fmt.Errorf("node: ssh handshake %s: %w", addr, err)
 	}
 	_ = raw.SetDeadline(time.Time{})

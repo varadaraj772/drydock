@@ -174,7 +174,7 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 	}
 	if count > 0 {
 		writeJSON(w, http.StatusConflict, map[string]string{
-			"error": fmt.Sprintf("server %s still has %d assigned projects", server.Name, count),
+			"error": fmt.Sprintf("server %s still has %d assigned projects; reassign or delete them before removal", server.Name, count),
 		})
 		return
 	}
@@ -193,8 +193,9 @@ func (s *Server) handleDeleteServer(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAgentConnect(w http.ResponseWriter, r *http.Request) {
 	token := ""
 	if header := strings.TrimSpace(r.Header.Get("Authorization")); header != "" {
-		if value, ok := strings.CutPrefix(header, "Bearer "); ok {
-			token = strings.TrimSpace(value)
+		parts := strings.Fields(header)
+		if len(parts) == 2 && strings.EqualFold(parts[0], "Bearer") {
+			token = parts[1]
 		}
 	}
 	if token == "" {
