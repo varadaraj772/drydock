@@ -135,8 +135,8 @@ drydockd
    |-- stdio MCP server and Compose importer
 ```
 
-Schema v9 adds persistent application volume mounts to
-`project_build_configs`; v8 extended `backup_config` and `backup_runs` with
+Schema v9 adds `project_build_configs.volumes_json` for persistent application
+volume mounts; v8 extended `backup_config` and `backup_runs` with
 encrypted off-site S3 settings and upload tracking. Opening an older database
 applies the forward-only migrations automatically. Existing projects, routes,
 deployments, scheduled backups and secrets are preserved.
@@ -153,23 +153,29 @@ Drydock embeds five curated single-node presets in the binary:
 | `vaultwarden` | `vaultwarden/server:latest` | `80` | `/data` | none |
 | `n8n` | `docker.n8n.io/n8nio/n8n:latest` | `5678` | `/home/node/.n8n` | none |
 
-Each JSON template defines its image, port, health path, memory, CPU, PID caps,
-persistent container paths, environment defaults and required add-ons. Values
-such as `{{secret:32}}` are generated with `crypto/rand` on deploy, encrypted
-at rest and included in the redaction index. Deploying a template creates the
-project, route, encrypted environment variables and any required database
-add-on link, then triggers the standard image deployment pipeline. Existing
-compatible add-ons are reused.
+Each JSON template is bundled with `go:embed` and fetched from no remote
+source at runtime. It defines its image, port, health path, memory, CPU, PID
+caps, persistent container paths, environment defaults and required add-ons.
+Values such as `{{secret:32}}` are generated with `crypto/rand` on deploy,
+encrypted at rest and included in the redaction index. Deploying a template
+creates the project, route, encrypted environment variables and any required
+database add-on link, then triggers the standard image deployment pipeline.
+Existing compatible add-ons are reused; Umami provisions and links a
+PostgreSQL add-on when none is available. Template volume paths persist in
+`project_build_configs.volumes_json` and mount deterministic named Docker
+volumes across blue/green deploys and config reloads.
 
 ```sh
-drydock template list
+drydock template list --json
 drydock template show vaultwarden
 drydock template deploy n8n --name workflows --domain n8n.example.com
 drydock template deploy umami --name analytics --dry-run
 ```
 
 `--dry-run` prints the preview and makes no database, Docker or Caddy changes.
-An omitted domain defaults to `<slug>.localhost`.
+An omitted domain defaults to `<slug>.localhost`. Schema v9 and its
+`volumes_json` column are applied automatically by the forward-only migration
+when an older database is opened.
 
 API and MCP equivalents:
 
@@ -584,8 +590,8 @@ drydock reload PROJECT             Reload config and secrets on the active local
 drydock rollback PROJECT           Redeploy the last healthy image
 drydock deploy-image PROJECT       Deploy a prebuilt OCI image
 drydock template list [--json]     List embedded one-click app templates
-drydock template show ID           Show one embedded template schema
-drydock template deploy ID --name NAME [--domain HOST] [--dry-run]
+drydock template show <id> [--json]  Show one embedded template schema
+drydock template deploy <id> --name <project> [--domain <domain>] [--dry-run]
 drydock domain check DOMAIN        Check DNS, ports, Caddy and TLS
 drydock import COMPOSE_FILE        Preview or apply a Compose file
 drydock mcp                        Serve MCP tools over stdio
@@ -618,7 +624,7 @@ drydock prune --dry-run --include-build-cache
 drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.2.3
+drydock upgrade --version v0.2.4
 drydock upgrade --no-restart
 ```
 

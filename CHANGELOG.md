@@ -23,17 +23,18 @@ forward-only migration automatically.
 - Template deployment orchestrates the existing project, route, encrypted
   environment, optional database add-on and standard image deployment pipeline:
   an existing compatible add-on is reused and linked when available, otherwise
-  a new PostgreSQL, Redis or MongoDB add-on is provisioned.
+  Umami provisions and links a PostgreSQL add-on.
 - CLI commands `drydock template list [--json]`,
   `drydock template show <id> [--json]` and
   `drydock template deploy <id> --name <project> [--domain <domain>]
   [--dry-run]`. Dry-run previews are side-effect free.
 - API endpoints `GET /api/templates`, `GET /api/templates/{id}` and
   `POST /api/templates/{id}/deploy`, plus read-only MCP tool `list_templates`.
-- Dashboard Templates route with template cards, resource and volume details,
-  environment defaults, required add-ons, project name and optional domain
-  inputs and a one-click deploy action.
-- Persistent application volumes: templates mount named Docker volumes derived
+- Dashboard `Templates` view in `TemplatesPage.tsx` with template cards,
+  resource caps, volumes, required add-ons, encrypted environment defaults,
+  project name and optional domain inputs and a one-click deploy action.
+- Persistent application volumes: `project_build_configs.volumes_json` stores
+  template container paths and deploys mount named Docker volumes derived
   deterministically from project and container path. Volumes survive rollbacks,
   reloads and project deletion and are never pruned by image garbage collection.
 

@@ -250,8 +250,9 @@ printf '%s\n' \
   | sudo drydock mcp
 ```
 
-Confirm the response lists the twelve tools, including `reload_project` and
-`get_project_metrics`, and does not contain secret values.
+Confirm the response lists the fourteen tools, including `reload_project`,
+`get_project_metrics`, `prune_preview` and `list_templates`, and does not
+contain secret values.
 
 ## 11. Verify v0.2.2 operations
 
@@ -288,7 +289,54 @@ Verify metrics and crash timelines:
 4. Call MCP `get_project_metrics` and confirm the response is redacted and
    returns summary statistics plus recent crash and rollback events.
 
-## 12. Cleanup
+## 12. Verify v0.2.4 template operations
+
+Verify embedded templates and dry-run previews:
+
+```sh
+sudo drydock template list --json
+sudo drydock template show vaultwarden --json
+sudo drydock template deploy uptime-kuma --name uptime-demo --dry-run
+sudo drydock template deploy umami --name analytics-demo --dry-run
+```
+
+Confirm:
+
+- the list returns the five embedded templates `uptime-kuma`, `pocketbase`,
+  `umami`, `vaultwarden` and `n8n` with no remote fetch
+- `show` displays the image, port, health path, resource caps, volumes,
+  required add-ons and environment defaults
+- `--dry-run` prints the preview and creates no project, encrypted env, route,
+  add-on or deployment
+- `umami` previews `postgres` in `required_addons` and `APP_SECRET` in
+  `generated_secrets`
+
+Verify a real template deployment and persistent volume:
+
+1. Run `sudo drydock template deploy uptime-kuma --name uptime-demo --domain uptime.example.com`.
+2. Confirm the project is created with the image `louislam/uptime-kuma:1`,
+   port `3001`, health path `/`, resource caps and the `/app/data` path stored
+   in `project_build_configs.volumes_json` (schema v9).
+3. Confirm the deployment reaches `ACTIVE`, the dashboard Templates view lists
+   the preset and the project page shows the active image deployment.
+4. Confirm `sudo drydock reload uptime-demo` and a rollback both reuse the
+   deterministic named Docker volume so data persists.
+5. Run `sudo drydock mcp` and call `list_templates`; confirm it returns the
+   same five presets read-only.
+
+Verify Umami add-on provisioning and secret encryption:
+
+1. Run `sudo drydock template deploy umami --name analytics --domain stats.example.com`.
+2. Confirm a PostgreSQL service is created or an existing compatible service
+   is linked and injected into the application deployment.
+3. Confirm `APP_SECRET` is stored encrypted in `env_vars`, is never printed by
+   the CLI or API, and is replaced by `[REDACTED]` in redacted output.
+4. Confirm `GET /api/templates`, `GET /api/templates/umami` and
+   `POST /api/templates/umami/deploy` are available to authenticated sessions,
+   and the dashboard Templates view shows resource caps, volumes, add-ons,
+   encrypted environment defaults and the deploy form.
+
+## 13. Cleanup
 
 If this is a disposable test VPS:
 

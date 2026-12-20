@@ -12,9 +12,10 @@ Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for
 - Deploy sources: Git builds (Dockerfile or Railpack), remote CI through GitHub Actions, prebuilt OCI images, Compose import.
 - Optional PostgreSQL, Redis and MongoDB add-ons with encrypted credentials and named volumes.
 - Secrets encrypted at rest with AES-256-GCM; log redaction before storage; per-project webhook secrets.
-- Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments, including a read-only prune preview.
+- Embedded one-click app templates (`uptime-kuma`, `pocketbase`, `umami`, `vaultwarden`, `n8n`) bundled with `go:embed`; encrypted environment defaults, persistent named volumes (`volumes_json`, schema v9), optional database add-on reuse or PostgreSQL provisioning and standard blue/green image deploys.
+- Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments, including a read-only prune preview and read-only template listing.
 - Config-only zero-downtime reload (`drydock reload`), built-in scheduled backups with encrypted S3 off-site uploads and retention pruning, safe Docker image/build-cache pruning, and bounded 24-hour CPU/RSS and crash timelines.
-- License: MIT. Current release: v0.2.3.
+- License: MIT. Current release: v0.2.4.
 
 ## Install
 

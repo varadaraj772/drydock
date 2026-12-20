@@ -186,8 +186,9 @@ unless `--delete-volume` or `--force` is supplied.
   S3 access and secret keys are sealed with the master key and included in the
   redaction index.
 - One-click templates store generated secrets as encrypted project environment
-  variables. Template containers mount only deterministic named volumes derived
-  from project ID and declared container path.
+  variables that join the redaction index. Template containers mount only
+  deterministic named volumes derived from project ID and declared container
+  path, persisted in `project_build_configs.volumes_json` (schema v9).
 - `drydock prune` removes only dangling images and optional unused build cache.
   Active deployment images, rollback checkpoints, add-on images and container
   images are protected, and persistent named volumes are never removed.
