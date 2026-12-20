@@ -169,6 +169,7 @@ type Project struct {
 	PreviousHealthyCommit   string
 	PreviousHealthyConfig   string
 	ServerID                string
+	TemplateInitialPending  bool
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 }
@@ -216,6 +217,7 @@ type BuildConfig struct {
 	PidsLimit          int64
 	BuildMemoryLimitMB int64
 	Volumes            []string
+	CapAdd             []string
 	UpdatedAt          time.Time
 }
 

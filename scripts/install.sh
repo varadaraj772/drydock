@@ -141,21 +141,31 @@ download() {
   curl -fsSL --retry 3 --retry-delay 2 "$url" -o "$dest" || die "download failed: $url"
 }
 
+sha256_file() {
+  file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  else
+    shasum -a 256 "$file" | awk '{print $1}'
+  fi
+}
+
 verify_sha256() {
   file="$1"
   expected="$2"
-  [ -n "$expected" ] || die "no SHA-256 checksum configured for $(basename "$file")"
-  actual="$(sha256sum "$file" | awk '{print $1}')"
-  [ "$expected" = "$actual" ] || die "SHA-256 mismatch for $(basename "$file")"
-  log "verified $(basename "$file")"
+  label="${3:-$(basename "$file")}"
+  [ -n "$expected" ] || die "no SHA-256 checksum configured for $label"
+  actual="$(sha256_file "$file")"
+  [ "$expected" = "$actual" ] || die "SHA-256 mismatch for $label"
+  log "verified $label"
 }
 
 verify_checksum() {
   file="$1"
   checksums="$2"
-  base="$(basename "$file")"
-  expected="$(awk -v name="$base" '$2 == name || $2 == "./" name {print $1; exit}' "$checksums")"
-  verify_sha256 "$file" "$expected"
+  asset="${3:-$(basename "$file")}"
+  expected="$(awk -v name="$asset" '$2 == name || $2 == "./" name {print $1; exit}' "$checksums")"
+  verify_sha256 "$file" "$expected" "$asset"
 }
 
 ensure_master_key() {
@@ -196,8 +206,8 @@ download_binaries() {
   download "${base_url}/checksums.txt" "${tmp}/drydock-checksums.txt"
   download "${base_url}/drydock-linux-${ARCH}" "${tmp}/drydock"
   download "${base_url}/drydockd-linux-${ARCH}" "${tmp}/drydockd"
-  verify_checksum "${tmp}/drydock" "${tmp}/drydock-checksums.txt"
-  verify_checksum "${tmp}/drydockd" "${tmp}/drydock-checksums.txt"
+  verify_checksum "${tmp}/drydock" "${tmp}/drydock-checksums.txt" "drydock-linux-${ARCH}"
+  verify_checksum "${tmp}/drydockd" "${tmp}/drydock-checksums.txt" "drydockd-linux-${ARCH}"
 
   caddy_url="https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}"
   CADDY_ARCHIVE="caddy_${CADDY_VERSION}_linux_${ARCH}.tar.gz"
@@ -219,20 +229,42 @@ download_binaries() {
   install -m 0755 "${tmp}/drydockd" /usr/local/bin/drydockd
 }
 
+ensure_caddy_socket_permissions_config() {
+  _caddy_config_file="$1"
+  [ -f "$_caddy_config_file" ] || return 0
+  grep -q 'unix//run/caddy/admin.sock' "$_caddy_config_file" || return 0
+  _caddy_tmp="${_caddy_config_file}.tmp.$$"
+  if sed -E 's#(unix//run/caddy/admin\.sock)(\|[0-7]+)?#\1|0660#g' "$_caddy_config_file" > "$_caddy_tmp"; then
+    if ! cmp -s "$_caddy_tmp" "$_caddy_config_file"; then
+      cat "$_caddy_tmp" > "$_caddy_config_file"
+      log "updated Caddy admin socket permissions in $_caddy_config_file"
+    fi
+    rm -f "$_caddy_tmp"
+  else
+    rm -f "$_caddy_tmp"
+    die "failed to update Caddy admin socket permissions in $_caddy_config_file"
+  fi
+}
+
 configure_caddy() {
   log "configuring Caddy"
   autosave=/var/lib/caddy/.local/share/caddy/autosave.json
-  if [ -f "$autosave" ] && ! grep -q 'unix//run/caddy/admin.sock' "$autosave"; then
-    rm -f "$autosave"
-    log "discarded Caddy autosave without the required Unix admin socket"
+  if [ -f "$autosave" ]; then
+    if ! grep -q 'unix//run/caddy/admin.sock' "$autosave"; then
+      rm -f "$autosave"
+      log "discarded Caddy autosave without the required Unix admin socket"
+    else
+      ensure_caddy_socket_permissions_config "$autosave"
+    fi
   fi
   if [ -f /etc/caddy/caddy.json ]; then
     grep -q 'unix//run/caddy/admin.sock' /etc/caddy/caddy.json || die "existing Caddy config must use the Unix admin socket"
+    ensure_caddy_socket_permissions_config /etc/caddy/caddy.json
     log "preserving existing Caddy config"
   else
     cat > /etc/caddy/caddy.json <<'JSON'
 {
-  "admin": { "listen": "unix//run/caddy/admin.sock" },
+  "admin": { "listen": "unix//run/caddy/admin.sock|0660" },
   "apps": {
     "http": {
       "servers": {
@@ -376,4 +408,6 @@ main() {
   print_setup_url
 }
 
-main "$@"
+if [ "${DRYDOCK_INSTALL_LIB_ONLY:-0}" != "1" ]; then
+  main "$@"
+fi

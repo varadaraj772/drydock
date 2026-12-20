@@ -65,6 +65,7 @@ func TestTemplateListAndGetEndpoints(t *testing.T) {
 			ID             string            `json:"id"`
 			Image          string            `json:"image"`
 			Port           int               `json:"port"`
+			CapAdd         []string          `json:"cap_add"`
 			Volumes        []string          `json:"volumes"`
 			RequiredAddons []string          `json:"required_addons"`
 			EnvDefaults    map[string]string `json:"env_defaults"`
@@ -81,6 +82,12 @@ func TestTemplateListAndGetEndpoints(t *testing.T) {
 		ids[template.ID] = true
 		if template.Image == "" || template.Port <= 0 {
 			t.Fatalf("incomplete template = %+v", template)
+		}
+		if template.ID == "uptime-kuma" {
+			if len(template.CapAdd) != 3 || !containsString(template.CapAdd, "CHOWN") ||
+				!containsString(template.CapAdd, "SETUID") || !containsString(template.CapAdd, "SETGID") {
+				t.Fatalf("uptime-kuma api cap_add = %v", template.CapAdd)
+			}
 		}
 	}
 	for _, id := range []string{"uptime-kuma", "pocketbase", "umami", "vaultwarden", "n8n"} {
@@ -130,6 +137,7 @@ func TestTemplateDeployEndpointTriggersPipelineAndEncryptsEnv(t *testing.T) {
 				CPUCores      float64  `json:"cpu_cores"`
 				PidsLimit     int64    `json:"pids_limit"`
 				Volumes       []string `json:"volumes"`
+				CapAdd        []string `json:"cap_add"`
 			} `json:"build"`
 		} `json:"project"`
 		Deployment struct {
@@ -151,7 +159,8 @@ func TestTemplateDeployEndpointTriggersPipelineAndEncryptsEnv(t *testing.T) {
 		response.Project.Build.MemoryLimitMB != 256 ||
 		response.Project.Build.CPUCores != 0.5 ||
 		response.Project.Build.PidsLimit != 128 ||
-		len(response.Project.Build.Volumes) != 1 || response.Project.Build.Volumes[0] != "/app/data" {
+		len(response.Project.Build.Volumes) != 1 || response.Project.Build.Volumes[0] != "/app/data" ||
+		len(response.Project.Build.CapAdd) != 3 || !containsString(response.Project.Build.CapAdd, "SETUID") {
 		t.Fatalf("project response = %+v", response)
 	}
 	if response.Deployment.ID == "" || response.Deployment.ImageRef != "louislam/uptime-kuma:1" {
@@ -266,4 +275,13 @@ func TestTemplateDeployDryRunAndValidationEndpoints(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown template deploy = %d %s", rec.Code, rec.Body.String())
 	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }

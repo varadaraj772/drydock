@@ -142,6 +142,7 @@ type Request struct {
 	HealthPath    string
 	ExtraNetworks []string
 	Volumes       []string
+	CapAdd        []string
 
 	// ConfigOnly reuses an existing local image ID instead of pulling or
 	// building. The deployment still runs the normal readiness, proxy swap,
@@ -380,6 +381,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		PidsLimit:     build.PidsLimit,
 		ExtraNetworks: req.ExtraNetworks,
 		Volumes:       volumeMounts,
+		CapAdd:        append([]string(nil), req.CapAdd...),
 	})
 	if err != nil {
 		return fail(ctx, dep, "start candidate", err)

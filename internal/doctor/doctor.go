@@ -70,6 +70,7 @@ type Options struct {
 	Docker              DockerProbe
 	Caddy               CaddyProbe
 	DockerSocket        string
+	ServiceUser         string
 	Version             string
 	MinFreeDiskBytes    uint64
 	ReclaimableCapBytes uint64
@@ -131,6 +132,11 @@ func Run(ctx context.Context, opts Options) Report {
 
 	caddyCheck, _ := socketCheck("caddy.socket", "Caddy admin socket", opts.Config.CaddySocket)
 	add(caddyCheck)
+	serviceUser := strings.TrimSpace(opts.ServiceUser)
+	if serviceUser == "" {
+		serviceUser = "drydock"
+	}
+	add(caddySocketAccessCheck(opts.Config.CaddySocket, serviceUser))
 	if opts.Caddy == nil {
 		add(Check{ID: "caddy.api", Label: "Caddy admin API", Status: StatusFail, Critical: true,
 			Message: "Caddy admin client is not configured"})

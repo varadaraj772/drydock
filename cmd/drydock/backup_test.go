@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/varadaraj772/drydock/internal/config"
@@ -88,5 +89,37 @@ func TestBackupAndSnapshotRestoreCommands(t *testing.T) {
 	defer restored.Close()
 	if _, err := restored.GetProject(context.Background(), project.ID); err != nil {
 		t.Fatalf("restored project missing: %v", err)
+	}
+}
+
+func TestBackupRejectsPositionalArguments(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "drydock.db")
+	database, err := db.Open(context.Background(), db.Options{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{DataDir: dir, DBPath: dbPath, MasterKeyPath: filepath.Join(dir, "master.key")}
+	for _, args := range [][]string{
+		{"run"},
+		{"--out", filepath.Join(dir, "custom.db"), "run"},
+	} {
+		err := backupCmd(cfg, args)
+		if err == nil || !strings.Contains(err.Error(), "unexpected argument") ||
+			!strings.Contains(err.Error(), "drydock backup") {
+			t.Fatalf("backup args %v error = %v, want clear usage error", args, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "drydock-backup.db")); !os.IsNotExist(err) {
+		t.Fatalf("rejected backup command created default snapshot: %v", err)
+	}
+	if err := backupCmd(cfg, []string{"list", "extra"}); err == nil || !strings.Contains(err.Error(), "unexpected argument") {
+		t.Fatalf("backup list extra error = %v", err)
+	}
+	if err := backupCmd(cfg, []string{"prune", "--keep", "1", "extra"}); err == nil || !strings.Contains(err.Error(), "unexpected argument") {
+		t.Fatalf("backup prune extra error = %v", err)
 	}
 }

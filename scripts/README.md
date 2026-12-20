@@ -15,7 +15,9 @@ It performs these steps:
   and owner `drydock:drydock`
 - downloads static Caddy, `drydock` and `drydockd` release assets
 - verifies every download against a SHA-256 checksum
-- configures Caddy with a Unix socket Admin API and `--resume`
+- configures Caddy with a Unix socket Admin API and `--resume`, including
+  explicit `|0660` listener permissions so mode survives Caddy config reloads
+  and upgrades migrate existing config/autosave files
 - enforces `drydock` group ownership and mode `0660` on
   `/run/caddy/admin.sock`
 - configures `caddy.service` and `drydockd.service`

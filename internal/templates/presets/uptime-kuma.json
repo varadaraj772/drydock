@@ -9,6 +9,11 @@
   "memory_limit_mb": 256,
   "cpu_cores": 0.5,
   "pids_limit": 128,
+  "cap_add": [
+    "CHOWN",
+    "SETGID",
+    "SETUID"
+  ],
   "volumes": [
     "/app/data"
   ],

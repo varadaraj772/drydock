@@ -334,6 +334,9 @@ func backupCmd(cfg config.Config, args []string) error {
 		}
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: drydock backup [--out PATH] [--db PATH] (unexpected argument %q; subcommands are list, prune, test-s3 and pull)", fs.Arg(0))
+	}
 	size, err := db.Backup(context.Background(), cfg.DBPath, *out)
 	if err != nil {
 		return err
@@ -354,6 +357,9 @@ func backupListCmd(cfg config.Config, args []string) error {
 			return nil
 		}
 		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: drydock backup list (unexpected argument %q)", fs.Arg(0))
 	}
 	ctx := context.Background()
 	database, err := openDatabase(cfg)
@@ -391,6 +397,9 @@ func backupPruneCmd(cfg config.Config, args []string) error {
 		}
 		return err
 	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: drydock backup prune --keep N (unexpected argument %q)", fs.Arg(0))
+	}
 	if *keep < 1 {
 		return errors.New("--keep must be at least 1")
 	}
@@ -420,6 +429,9 @@ func backupTestS3Cmd(cfg config.Config, args []string) error {
 			return nil
 		}
 		return err
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("usage: drydock backup test-s3 (unexpected argument %q)", fs.Arg(0))
 	}
 	ctx := context.Background()
 	database, err := openDatabase(cfg)

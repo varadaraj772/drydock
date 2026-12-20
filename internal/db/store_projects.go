@@ -73,7 +73,8 @@ const projectColumns = `id, name, slug, repo_url, repo_full_name, branch, repo_d
 	COALESCE(webhook_branch, ''), webhook_secret_enc,
 	source_type, image_ref, COALESCE(registry_id, ''),
 	previous_healthy_image_ref, previous_healthy_image_id, previous_healthy_commit_sha,
-	previous_healthy_config, COALESCE(NULLIF(server_id, ''), 'local'), created_at, updated_at`
+	previous_healthy_config, COALESCE(NULLIF(server_id, ''), 'local'),
+	template_initial_pending, created_at, updated_at`
 
 // GetProject returns a project by ID.
 func (d *DB) GetProject(ctx context.Context, id string) (*Project, error) {
@@ -162,6 +163,22 @@ func (d *DB) SetProjectPreviousHealthy(ctx context.Context, projectID, imageRef,
 	return requireAffected(res, "project", projectID)
 }
 
+// SetProjectTemplateInitialPending marks whether a template-created project is
+// still waiting for its first successful deployment.
+func (d *DB) SetProjectTemplateInitialPending(ctx context.Context, projectID string, pending bool) error {
+	res, err := d.writer.ExecContext(ctx, `UPDATE projects SET
+		template_initial_pending = ?, updated_at = ? WHERE id = ?`,
+		boolInt(pending), Now(), projectID)
+	if err != nil {
+		return fmt.Errorf("db: set template initial pending: %w", err)
+	}
+	if err := requireAffected(res, "project", projectID); err != nil {
+		return err
+	}
+	d.notify(ctx)
+	return nil
+}
+
 // DeleteProject removes a project and cascades to owned rows.
 func (d *DB) DeleteProject(ctx context.Context, id string) error {
 	res, err := d.writer.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, id)
@@ -180,13 +197,13 @@ func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig
 	row := d.reader.QueryRowContext(ctx, `SELECT project_id, build_mode, dockerfile_path,
 		install_cmd, build_cmd, start_cmd, output_dir, health_path, container_port,
 		memory_bytes, nano_cpus, memory_limit_mb, cpu_cores, pids_limit,
-		build_memory_limit_mb, volumes_json, updated_at
+		build_memory_limit_mb, volumes_json, cap_add_json, updated_at
 		FROM project_build_configs WHERE project_id = ?`, projectID)
 	var b BuildConfig
-	var updated, volumesJSON string
+	var updated, volumesJSON, capAddJSON string
 	err := row.Scan(&b.ProjectID, &b.BuildMode, &b.DockerfilePath, &b.InstallCmd, &b.BuildCmd,
 		&b.StartCmd, &b.OutputDir, &b.HealthPath, &b.ContainerPort, &b.MemoryBytes, &b.NanoCPUs,
-		&b.MemoryLimitMB, &b.CPUCores, &b.PidsLimit, &b.BuildMemoryLimitMB, &volumesJSON, &updated)
+		&b.MemoryLimitMB, &b.CPUCores, &b.PidsLimit, &b.BuildMemoryLimitMB, &volumesJSON, &capAddJSON, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: build config %s", ErrNotFound, projectID)
 	}
@@ -194,20 +211,21 @@ func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig
 		return nil, fmt.Errorf("db: get build config: %w", err)
 	}
 	normalizeBuildConfig(&b)
-	b.Volumes = decodeVolumes(volumesJSON)
+	b.Volumes = decodeStringList(volumesJSON)
+	b.CapAdd = decodeStringList(capAddJSON)
 	b.UpdatedAt = parseOrZero(updated)
 	return &b, nil
 }
 
-func decodeVolumes(raw string) []string {
+func decodeStringList(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
 		return []string{}
 	}
-	var volumes []string
-	if err := json.Unmarshal([]byte(raw), &volumes); err != nil || volumes == nil {
+	var values []string
+	if err := json.Unmarshal([]byte(raw), &values); err != nil || values == nil {
 		return []string{}
 	}
-	return volumes
+	return values
 }
 
 func normalizeBuildConfig(b *BuildConfig) {
@@ -263,16 +281,23 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 	if b.Volumes == nil {
 		b.Volumes = []string{}
 	}
+	if b.CapAdd == nil {
+		b.CapAdd = []string{}
+	}
 	volumesJSON, err := json.Marshal(b.Volumes)
 	if err != nil {
 		return fmt.Errorf("db: encode build volumes: %w", err)
+	}
+	capAddJSON, err := json.Marshal(b.CapAdd)
+	if err != nil {
+		return fmt.Errorf("db: encode build cap_add: %w", err)
 	}
 	_, err = d.writer.ExecContext(ctx, `INSERT INTO project_build_configs
 		(project_id, build_mode, dockerfile_path, install_cmd, build_cmd, start_cmd,
 		 output_dir, health_path, container_port, memory_bytes, nano_cpus,
 		 memory_limit_mb, cpu_cores, pids_limit, build_memory_limit_mb,
-		 volumes_json, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 volumes_json, cap_add_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id) DO UPDATE SET
 		 build_mode=excluded.build_mode, dockerfile_path=excluded.dockerfile_path,
 		 install_cmd=excluded.install_cmd, build_cmd=excluded.build_cmd,
@@ -281,11 +306,12 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 		 memory_bytes=excluded.memory_bytes, nano_cpus=excluded.nano_cpus,
 		 memory_limit_mb=excluded.memory_limit_mb, cpu_cores=excluded.cpu_cores,
 		 pids_limit=excluded.pids_limit, build_memory_limit_mb=excluded.build_memory_limit_mb,
-		 volumes_json=excluded.volumes_json, updated_at=excluded.updated_at`,
+		 volumes_json=excluded.volumes_json, cap_add_json=excluded.cap_add_json,
+		 updated_at=excluded.updated_at`,
 		b.ProjectID, b.BuildMode, b.DockerfilePath, b.InstallCmd, b.BuildCmd, b.StartCmd,
 		b.OutputDir, b.HealthPath, b.ContainerPort, b.MemoryBytes, b.NanoCPUs,
 		b.MemoryLimitMB, b.CPUCores, b.PidsLimit, b.BuildMemoryLimitMB,
-		string(volumesJSON), Now())
+		string(volumesJSON), string(capAddJSON), Now())
 	if err != nil {
 		return fmt.Errorf("db: save build config: %w", err)
 	}
@@ -438,13 +464,14 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 	var p Project
 	var installationID int64
 	var autoDeploy int
+	var templatePending int
 	var created, updated string
 	err := row.Scan(&p.ID, &p.Name, &p.Slug, &p.RepoURL, &p.RepoFullName, &p.Branch, &p.RepoDir,
 		&p.OwnerID, &installationID, &autoDeploy,
 		&p.WebhookBranch, &p.WebhookSecretEnc,
 		&p.SourceType, &p.ImageRef, &p.RegistryID,
 		&p.PreviousHealthyImageRef, &p.PreviousHealthyImageID, &p.PreviousHealthyCommit,
-		&p.PreviousHealthyConfig, &p.ServerID, &created, &updated)
+		&p.PreviousHealthyConfig, &p.ServerID, &templatePending, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: project", ErrNotFound)
 	}
@@ -456,6 +483,7 @@ func scanProject(row interface{ Scan(...any) error }) (*Project, error) {
 		p.InstallationID = &id
 	}
 	p.AutoDeploy = autoDeploy != 0
+	p.TemplateInitialPending = templatePending != 0
 	p.CreatedAt = parseOrZero(created)
 	p.UpdatedAt = parseOrZero(updated)
 	return &p, nil

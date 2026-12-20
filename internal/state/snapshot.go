@@ -48,20 +48,21 @@ type Project struct {
 
 // Build holds non-secret build and runtime overrides.
 type Build struct {
-	Mode               string  `toml:"mode"`
-	DockerfilePath     string  `toml:"dockerfile_path"`
-	InstallCmd         string  `toml:"install_cmd"`
-	BuildCmd           string  `toml:"build_cmd"`
-	StartCmd           string  `toml:"start_cmd"`
-	OutputDir          string  `toml:"output_dir"`
-	HealthPath         string  `toml:"health_path"`
-	ContainerPort      int     `toml:"container_port"`
-	MemoryBytes        int64   `toml:"memory_bytes,omitempty"`
-	NanoCPUs           int64   `toml:"nano_cpus,omitempty"`
-	MemoryLimitMB      int64   `toml:"memory_limit_mb,omitempty"`
-	CPUCores           float64 `toml:"cpu_cores,omitempty"`
-	PidsLimit          int64   `toml:"pids_limit,omitempty"`
-	BuildMemoryLimitMB int64   `toml:"build_memory_limit_mb,omitempty"`
+	Mode               string   `toml:"mode"`
+	DockerfilePath     string   `toml:"dockerfile_path"`
+	InstallCmd         string   `toml:"install_cmd"`
+	BuildCmd           string   `toml:"build_cmd"`
+	StartCmd           string   `toml:"start_cmd"`
+	OutputDir          string   `toml:"output_dir"`
+	HealthPath         string   `toml:"health_path"`
+	ContainerPort      int      `toml:"container_port"`
+	MemoryBytes        int64    `toml:"memory_bytes,omitempty"`
+	NanoCPUs           int64    `toml:"nano_cpus,omitempty"`
+	MemoryLimitMB      int64    `toml:"memory_limit_mb,omitempty"`
+	CPUCores           float64  `toml:"cpu_cores,omitempty"`
+	PidsLimit          int64    `toml:"pids_limit,omitempty"`
+	BuildMemoryLimitMB int64    `toml:"build_memory_limit_mb,omitempty"`
+	CapAdd             []string `toml:"cap_add,omitempty"`
 }
 
 // Route is the public hostname binding.
@@ -122,6 +123,7 @@ func BuildSnapshot(ctx context.Context, database *db.DB) (Snapshot, error) {
 				CPUCores:           cfg.CPUCores,
 				PidsLimit:          cfg.PidsLimit,
 				BuildMemoryLimitMB: cfg.BuildMemoryLimitMB,
+				CapAdd:             append([]string{}, cfg.CapAdd...),
 			},
 		}
 		if route, err := database.GetRoute(ctx, p.ID); err == nil {
@@ -338,6 +340,7 @@ func (r *Restorer) Restore(ctx context.Context, s Snapshot) (Report, error) {
 			CPUCores:           p.Build.CPUCores,
 			PidsLimit:          p.Build.PidsLimit,
 			BuildMemoryLimitMB: p.Build.BuildMemoryLimitMB,
+			CapAdd:             append([]string(nil), p.Build.CapAdd...),
 		}); err != nil {
 			errs = append(errs, fmt.Errorf("restore build %s: %w", p.Slug, err))
 			continue

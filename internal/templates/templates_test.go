@@ -12,6 +12,9 @@ import (
 	"github.com/varadaraj772/drydock/internal/addons"
 	"github.com/varadaraj772/drydock/internal/crypto"
 	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/deploy"
+	"github.com/varadaraj772/drydock/internal/docker"
+	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/secrets"
 	"github.com/varadaraj772/drydock/internal/templates"
 )
@@ -39,6 +42,14 @@ func TestEmbeddedTemplatesValidate(t *testing.T) {
 		if template.Image == "" || template.Port < 1 || template.Port > 65535 ||
 			template.MemoryLimitMB <= 0 || template.CPUCores <= 0 || template.PidsLimit <= 0 {
 			t.Fatalf("invalid limits in %+v", template)
+		}
+		if template.ID == "uptime-kuma" {
+			if len(template.CapAdd) != 3 || !contains(template.CapAdd, "CHOWN") ||
+				!contains(template.CapAdd, "SETGID") || !contains(template.CapAdd, "SETUID") {
+				t.Fatalf("uptime-kuma cap_add = %v", template.CapAdd)
+			}
+		} else if len(template.CapAdd) != 0 {
+			t.Fatalf("%s has unexpected cap_add = %v", template.ID, template.CapAdd)
 		}
 		if template.ID == "umami" {
 			if len(template.RequiredAddons) != 1 || template.RequiredAddons[0] != "postgres" {
@@ -80,6 +91,9 @@ func TestTemplateValidationRejectsInvalidSchema(t *testing.T) {
 		"duplicate volume":     func(tpl *templates.Template) { tpl.Volumes = []string{"/data", "/data"} },
 		"unknown addon":        func(tpl *templates.Template) { tpl.RequiredAddons = []string{"mysql"} },
 		"duplicate addon":      func(tpl *templates.Template) { tpl.RequiredAddons = []string{"postgres", "postgres"} },
+		"unsupported cap_add":  func(tpl *templates.Template) { tpl.CapAdd = []string{"SYS_ADMIN"} },
+		"lowercase cap_add":    func(tpl *templates.Template) { tpl.CapAdd = []string{"setuid"} },
+		"duplicate cap_add":    func(tpl *templates.Template) { tpl.CapAdd = []string{"SETUID", "SETUID"} },
 		"missing env defaults": func(tpl *templates.Template) { tpl.EnvDefaults = nil },
 		"invalid env key":      func(tpl *templates.Template) { tpl.EnvDefaults = map[string]string{"bad-key": "x"} },
 		"bad placeholder":      func(tpl *templates.Template) { tpl.EnvDefaults = map[string]string{"SECRET": "{{secret:2}}"} },
@@ -115,6 +129,13 @@ func TestPreviewAndRenderEnvSecrets(t *testing.T) {
 	}
 	if len(plan.EnvKeys) != 3 || !contains(plan.EnvKeys, "APP_SECRET") {
 		t.Fatalf("env keys = %v", plan.EnvKeys)
+	}
+	kumaPlan, err := templates.Preview("uptime-kuma", templates.DeployInput{Name: "Monitor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(kumaPlan.CapAdd, "CHOWN") || !contains(kumaPlan.CapAdd, "SETUID") || !contains(kumaPlan.CapAdd, "SETGID") {
+		t.Fatalf("uptime-kuma preview cap_add = %v", kumaPlan.CapAdd)
 	}
 	defaultDomain, err := templates.Preview("n8n", templates.DeployInput{Name: "Workflows"})
 	if err != nil {
@@ -264,7 +285,7 @@ func TestDeployEncryptsGeneratedEnvAndTriggersPipeline(t *testing.T) {
 	}
 	if build.MemoryLimitMB != 256 || build.CPUCores != 0.5 || build.PidsLimit != 128 ||
 		build.HealthPath != "/alive" || build.ContainerPort != 80 ||
-		len(build.Volumes) != 1 || build.Volumes[0] != "/data" {
+		len(build.Volumes) != 1 || build.Volumes[0] != "/data" || len(build.CapAdd) != 0 {
 		t.Fatalf("build = %+v", build)
 	}
 	token, err := manager.GetEnv(context.Background(), result.ProjectID, "ADMIN_TOKEN")
@@ -299,6 +320,33 @@ func TestDeployEncryptsGeneratedEnvAndTriggersPipeline(t *testing.T) {
 	}
 	if len(deployer.calls) != 1 {
 		t.Fatal("duplicate deploy still triggered pipeline")
+	}
+}
+
+func TestDeployUptimeKumaPersistsCapAddAndPendingMarker(t *testing.T) {
+	database, manager := templateTestDB(t)
+	deployer := &recordingDeployer{}
+	service := templates.NewService(templates.Options{
+		DB: database, Secrets: manager, Deployer: deployer,
+	})
+	result, err := service.Deploy(context.Background(), "uptime-kuma", templates.DeployInput{Name: "Monitor Demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	build, err := database.GetBuildConfig(context.Background(), result.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(build.CapAdd) != 3 || !contains(build.CapAdd, "CHOWN") ||
+		!contains(build.CapAdd, "SETGID") || !contains(build.CapAdd, "SETUID") {
+		t.Fatalf("persisted cap_add = %v", build.CapAdd)
+	}
+	project, err := database.GetProject(context.Background(), result.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !project.TemplateInitialPending {
+		t.Fatalf("template initial pending marker not set: %+v", project)
 	}
 }
 
@@ -371,5 +419,60 @@ func TestDeployRequiresDependenciesBeforeCreatingProject(t *testing.T) {
 	}
 	if projects, _ := database.ListProjects(context.Background()); len(projects) != 0 {
 		t.Fatalf("project created without addon manager: %+v", projects)
+	}
+}
+
+type failingTemplateDeployer struct{}
+
+func (failingTemplateDeployer) Deploy(context.Context, deploy.Request) (*db.Deployment, error) {
+	return nil, errors.New("health check: connection refused")
+}
+
+type templateVolumeRemover struct {
+	removed []string
+}
+
+func (r *templateVolumeRemover) RemoveVolume(_ context.Context, name string) error {
+	r.removed = append(r.removed, name)
+	return nil
+}
+
+type templateRouteDeleter struct {
+	deleted []string
+}
+
+func (r *templateRouteDeleter) DeleteRoute(_ context.Context, projectID string) error {
+	r.deleted = append(r.deleted, projectID)
+	return nil
+}
+
+func TestFailedInitialTemplateDeployCleansUpProjectAndVolumes(t *testing.T) {
+	database, manager := templateTestDB(t)
+	remover := &templateVolumeRemover{}
+	routes := &templateRouteDeleter{}
+	pipe := pipeline.New(pipeline.Options{
+		DB: database, Secrets: manager, Deployer: failingTemplateDeployer{},
+		VolumeRemover: remover, RouteDeleter: routes, RootCtx: context.Background(),
+	})
+	service := templates.NewService(templates.Options{
+		DB: database, Secrets: manager, Deployer: pipe,
+	})
+	result, err := service.Deploy(context.Background(), "uptime-kuma", templates.DeployInput{Name: "Failing Kuma"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe.Wait()
+	if _, err := database.GetProject(context.Background(), result.ProjectID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("failed template project was not cleaned up: %v", err)
+	}
+	wantVolume, err := docker.ProjectVolumeName(result.ProjectID, "/app/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remover.removed) != 1 || remover.removed[0] != wantVolume {
+		t.Fatalf("removed volumes = %v, want %s", remover.removed, wantVolume)
+	}
+	if len(routes.deleted) != 1 || routes.deleted[0] != result.ProjectID {
+		t.Fatalf("deleted routes = %v, want %s", routes.deleted, result.ProjectID)
 	}
 }

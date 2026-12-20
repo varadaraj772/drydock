@@ -43,6 +43,7 @@ type Template struct {
 	MemoryLimitMB  int64             `json:"memory_limit_mb"`
 	CPUCores       float64           `json:"cpu_cores"`
 	PidsLimit      int64             `json:"pids_limit"`
+	CapAdd         []string          `json:"cap_add,omitempty"`
 	Volumes        []string          `json:"volumes"`
 	EnvDefaults    map[string]string `json:"env_defaults"`
 	RequiredAddons []string          `json:"required_addons"`
@@ -156,6 +157,16 @@ func Validate(template Template) error {
 	if template.PidsLimit <= 0 {
 		return fmt.Errorf("%w: pids_limit must be positive", ErrInvalid)
 	}
+	seenCaps := make(map[string]struct{}, len(template.CapAdd))
+	for _, capability := range template.CapAdd {
+		if err := docker.ValidateCapAdd(capability); err != nil {
+			return fmt.Errorf("%w: cap_add: %v", ErrInvalid, err)
+		}
+		if _, exists := seenCaps[capability]; exists {
+			return fmt.Errorf("%w: duplicate cap_add %q", ErrInvalid, capability)
+		}
+		seenCaps[capability] = struct{}{}
+	}
 	seenVolumes := make(map[string]struct{}, len(template.Volumes))
 	for _, volume := range template.Volumes {
 		if !docker.ValidateVolumePath(volume) {
@@ -210,6 +221,13 @@ func validID(value string) bool {
 		return false
 	}
 	return true
+}
+
+// IsSecretPlaceholder reports whether an environment default is a
+// {{secret:N}} placeholder that produces a generated secret at deploy time.
+func IsSecretPlaceholder(value string) bool {
+	_, _, ok := parseSecretPlaceholder(value)
+	return ok
 }
 
 func parseSecretPlaceholder(value string) (int, string, bool) {
@@ -275,6 +293,7 @@ func RenderEnv(template Template, random io.Reader) (map[string]string, []string
 
 func cloneTemplate(template Template) Template {
 	copy := template
+	copy.CapAdd = append([]string{}, template.CapAdd...)
 	copy.Volumes = append([]string{}, template.Volumes...)
 	copy.RequiredAddons = append([]string{}, template.RequiredAddons...)
 	copy.EnvDefaults = make(map[string]string, len(template.EnvDefaults))

@@ -59,9 +59,18 @@ func TestTemplateListAndShowCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, expected := range []string{"ID: vaultwarden", "Image: vaultwarden/server:latest", "/data", "ADMIN_TOKEN=generated secret"} {
+	for _, expected := range []string{"ID: vaultwarden", "Image: vaultwarden/server:latest", "/data", "ADMIN_TOKEN=generated secret", "Cap add: none"} {
 		if !strings.Contains(out, expected) {
 			t.Fatalf("show output missing %q:\n%s", expected, out)
+		}
+	}
+	out, err = captureStdout(t, func() error { return templateShowCmd([]string{"uptime-kuma"}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"Cap add: CHOWN, SETGID, SETUID"} {
+		if !strings.Contains(out, expected) {
+			t.Fatalf("uptime-kuma show output missing %q:\n%s", expected, out)
 		}
 	}
 	if _, err := captureStdout(t, func() error { return templateShowCmd([]string{"missing"}) }); err == nil {
@@ -88,6 +97,7 @@ func TestTemplateDeployDryRunCLI(t *testing.T) {
 		"memory_limit_mb: 256",
 		"cpu_cores: 0.5",
 		"pids_limit: 128",
+		"cap_add: CHOWN, SETGID, SETUID",
 		"volumes: /app/data",
 		"required_addons: none",
 		"env_keys: TZ, UPTIME_KUMA_PORT",
@@ -106,6 +116,7 @@ func TestTemplateDeployDryRunCLI(t *testing.T) {
 		"domain: stats.localhost",
 		"required_addons: postgres",
 		"generated_secrets: APP_SECRET",
+		"cap_add: none",
 		"volumes: none",
 	} {
 		if !strings.Contains(out, expected) {

@@ -30,11 +30,13 @@ func TestListTemplatesMCPTool(t *testing.T) {
 	}
 	var result struct {
 		Templates []struct {
-			ID             string   `json:"id"`
-			Image          string   `json:"image"`
-			Port           int      `json:"port"`
-			Volumes        []string `json:"volumes"`
-			RequiredAddons []string `json:"required_addons"`
+			ID             string            `json:"id"`
+			Image          string            `json:"image"`
+			Port           int               `json:"port"`
+			CapAdd         []string          `json:"cap_add"`
+			Volumes        []string          `json:"volumes"`
+			RequiredAddons []string          `json:"required_addons"`
+			EnvDefaults    map[string]string `json:"env_defaults"`
 		} `json:"templates"`
 	}
 	if err := json.Unmarshal([]byte(text), &result); err != nil {
@@ -49,11 +51,80 @@ func TestListTemplatesMCPTool(t *testing.T) {
 		if template.Image == "" || template.Port <= 0 {
 			t.Fatalf("incomplete template = %+v", template)
 		}
+		if template.ID == "uptime-kuma" {
+			if len(template.CapAdd) != 3 || !strings.Contains(strings.Join(template.CapAdd, ","), "SETUID") {
+				t.Fatalf("uptime-kuma cap_add = %v", template.CapAdd)
+			}
+			if template.EnvDefaults["TZ"] != "UTC" || template.EnvDefaults["UPTIME_KUMA_PORT"] != "3001" {
+				t.Fatalf("uptime-kuma env defaults = %v", template.EnvDefaults)
+			}
+		}
 	}
 	for _, id := range []string{"uptime-kuma", "pocketbase", "umami", "vaultwarden", "n8n"} {
 		if !ids[id] {
 			t.Fatalf("missing template %s in %s", id, text)
 		}
+	}
+}
+
+func TestListTemplatesMCPToolDoesNotOverRedactNonSecrets(t *testing.T) {
+	server, database, manager := newServer(t)
+	ctx := context.Background()
+	project, err := database.CreateProject(ctx, "Bench", "bench", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]string{
+		"TZ":               "UTC",
+		"UPTIME_KUMA_PORT": "3001",
+		"LIVE_SECRET":      "mcp-live-secret",
+	} {
+		if err := manager.SetEnv(ctx, project.ID, key, value, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	text, isError := callTool(t, server, "list_templates", map[string]any{})
+	if isError {
+		t.Fatalf("list_templates failed: %s", text)
+	}
+	var result struct {
+		Templates []struct {
+			ID          string            `json:"id"`
+			Port        int               `json:"port"`
+			EnvDefaults map[string]string `json:"env_defaults"`
+		} `json:"templates"`
+	}
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("decode list_templates: %v: %s", err, text)
+	}
+	byID := map[string]struct {
+		Port        int
+		EnvDefaults map[string]string
+	}{}
+	for _, template := range result.Templates {
+		byID[template.ID] = struct {
+			Port        int
+			EnvDefaults map[string]string
+		}{template.Port, template.EnvDefaults}
+	}
+	if kuma := byID["uptime-kuma"]; kuma.Port != 3001 || kuma.EnvDefaults["TZ"] != "UTC" ||
+		kuma.EnvDefaults["UPTIME_KUMA_PORT"] != "3001" {
+		t.Fatalf("uptime-kuma over-redacted: %+v", kuma)
+	}
+	if umami := byID["umami"]; umami.EnvDefaults["APP_SECRET"] != "[REDACTED]" ||
+		umami.EnvDefaults["DATABASE_TYPE"] != "postgresql" || umami.EnvDefaults["TZ"] != "UTC" {
+		t.Fatalf("umami template = %+v", umami)
+	}
+	if vault := byID["vaultwarden"]; vault.EnvDefaults["ADMIN_TOKEN"] != "[REDACTED]" ||
+		vault.EnvDefaults["SIGNUPS_ALLOWED"] != "false" {
+		t.Fatalf("vaultwarden template = %+v", vault)
+	}
+	if n8n := byID["n8n"]; n8n.EnvDefaults["N8N_ENCRYPTION_KEY"] != "[REDACTED]" ||
+		n8n.EnvDefaults["N8N_HOST"] != "localhost" {
+		t.Fatalf("n8n template = %+v", n8n)
+	}
+	if strings.Contains(text, "{{secret:") || strings.Contains(text, "mcp-live-secret") {
+		t.Fatalf("list_templates leaked secret placeholder or value: %s", text)
 	}
 }
 

@@ -82,8 +82,8 @@ func TestOpenConfiguresSQLite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 10 {
-		t.Fatalf("schema version = %d, want 10", version)
+	if version != 11 {
+		t.Fatalf("schema version = %d, want 11", version)
 	}
 
 	if runtime.GOOS == "linux" {
@@ -148,13 +148,14 @@ func TestProjectBuildConfigDefaults(t *testing.T) {
 	}
 	if cfg.BuildMode != db.BuildModeRemote || cfg.HealthPath != "/" ||
 		cfg.ContainerPort != 3000 || cfg.MemoryBytes != 512<<20 || cfg.NanoCPUs != 1_000_000_000 ||
-		cfg.BuildMemoryLimitMB != 0 {
+		cfg.BuildMemoryLimitMB != 0 || len(cfg.CapAdd) != 0 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 
 	cfg.InstallCmd = "npm ci"
 	cfg.HealthPath = "/health"
 	cfg.MemoryBytes = 1 << 30
+	cfg.CapAdd = []string{"CHOWN", "SETUID", "SETGID"}
 	if err := d.SaveBuildConfig(ctx, *cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -162,8 +163,24 @@ func TestProjectBuildConfigDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.InstallCmd != "npm ci" || got.HealthPath != "/health" || got.MemoryBytes != 1<<30 {
+	if got.InstallCmd != "npm ci" || got.HealthPath != "/health" || got.MemoryBytes != 1<<30 ||
+		len(got.CapAdd) != 3 || got.CapAdd[0] != "CHOWN" || got.CapAdd[2] != "SETGID" {
 		t.Fatalf("round trip mismatch: %+v", got)
+	}
+
+	if err := d.SetProjectTemplateInitialPending(ctx, p.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := d.GetProject(ctx, p.ID)
+	if err != nil || !pending.TemplateInitialPending {
+		t.Fatalf("template pending flag = %+v err=%v", pending, err)
+	}
+	if err := d.SetProjectTemplateInitialPending(ctx, p.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := d.GetProject(ctx, p.ID)
+	if err != nil || cleared.TemplateInitialPending {
+		t.Fatalf("cleared template pending flag = %+v err=%v", cleared, err)
 	}
 
 	if _, err := d.GetBuildConfig(ctx, "prj_missing"); !errors.Is(err, db.ErrNotFound) {
@@ -203,8 +220,8 @@ func TestOpenIsIdempotentAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if version != 10 {
-		t.Fatalf("version after reopen = %d, want 10", version)
+	if version != 11 {
+		t.Fatalf("version after reopen = %d, want 11", version)
 	}
 }
 

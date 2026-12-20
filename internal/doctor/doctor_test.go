@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,6 +84,7 @@ func doctorFixture(t *testing.T) Options {
 		Docker:       fakeDocker{version: "27.0"},
 		Caddy:        fakeCaddy{},
 		DockerSocket: dockerSocket,
+		ServiceUser:  currentUsername(t),
 		Version:      "test",
 	}
 }
@@ -97,7 +99,7 @@ func TestRunReportsHealthyHost(t *testing.T) {
 	for _, check := range report.Checks {
 		statuses[check.ID] = check.Status
 	}
-	for _, id := range []string{"docker.socket", "docker.daemon", "caddy.socket", "caddy.api", "master.key", "sqlite.integrity"} {
+	for _, id := range []string{"docker.socket", "docker.daemon", "caddy.socket", "caddy.socket.access", "caddy.api", "master.key", "sqlite.integrity"} {
 		if statuses[id] != StatusOK {
 			t.Errorf("%s status = %q", id, statuses[id])
 		}
@@ -258,3 +260,86 @@ func TestRunBlocksOnCriticalFailures(t *testing.T) {
 		t.Fatal("checks missing")
 	}
 }
+
+func currentUsername(t *testing.T) string {
+	t.Helper()
+	current, err := user.Current()
+	if err != nil || current.Username == "" {
+		t.Fatalf("current user unavailable: %v", err)
+	}
+	return current.Username
+}
+
+func TestCaddySocketAccessCheckRequiresServiceUserReadWrite(t *testing.T) {
+	opts := doctorFixture(t)
+	report := Run(context.Background(), opts)
+	found := false
+	for _, check := range report.Checks {
+		if check.ID == "caddy.socket.access" {
+			found = true
+			if check.Status != StatusOK || !strings.Contains(check.Message, opts.ServiceUser) {
+				t.Fatalf("healthy access check = %+v", check)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("caddy.socket.access check missing")
+	}
+
+	if err := os.Chmod(opts.Config.CaddySocket, 0o200); err != nil {
+		t.Fatal(err)
+	}
+	report = Run(context.Background(), opts)
+	found = false
+	for _, check := range report.Checks {
+		if check.ID == "caddy.socket.access" {
+			found = true
+			if check.Status != StatusFail || !check.Critical || !strings.Contains(check.Message, "not readable and writable") {
+				t.Fatalf("write-only access check = %+v", check)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("caddy.socket.access check missing after chmod")
+	}
+	if report.OK {
+		t.Fatal("doctor report stayed healthy with an unreadable Caddy socket")
+	}
+}
+
+func TestModeForUserHonorsOwnerGroupAndOtherBits(t *testing.T) {
+	cases := []struct {
+		name     string
+		mode     os.FileMode
+		ownerUID uint32
+		ownerGID uint32
+		uid      uint32
+		gids     []uint32
+		wantBits os.FileMode
+	}{
+		{name: "owner rw", mode: 0o660, ownerUID: 100, ownerGID: 200, uid: 100, wantBits: 0o6},
+		{name: "group rw", mode: 0o660, ownerUID: 101, ownerGID: 200, uid: 100, gids: []uint32{200}, wantBits: 0o6},
+		{name: "group write only", mode: 0o620, ownerUID: 101, ownerGID: 200, uid: 100, gids: []uint32{200}, wantBits: 0o2},
+		{name: "other rw", mode: 0o606, ownerUID: 101, ownerGID: 200, uid: 100, gids: []uint32{300}, wantBits: 0o6},
+		{name: "no access", mode: 0o200, ownerUID: 100, ownerGID: 200, uid: 101, gids: []uint32{300}, wantBits: 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			info := syntheticFileInfo{mode: tc.mode}
+			if got := modeForUser(info, tc.ownerUID, tc.ownerGID, tc.uid, tc.gids); got != tc.wantBits {
+				t.Fatalf("modeForUser = %o, want %o", got, tc.wantBits)
+			}
+			wantRW := tc.wantBits&0o6 == 0o6
+			if got := modeAllowsReadWrite(info, tc.ownerUID, tc.ownerGID, tc.uid, tc.gids); got != wantRW {
+				t.Fatalf("modeAllowsReadWrite = %v, want %v", got, wantRW)
+			}
+		})
+	}
+}
+
+type syntheticFileInfo struct {
+	os.FileInfo
+	mode os.FileMode
+}
+
+func (s syntheticFileInfo) Mode() os.FileMode { return s.mode }

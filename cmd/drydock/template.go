@@ -122,6 +122,11 @@ func templateShowCmd(args []string) error {
 	} else {
 		fmt.Printf("Volumes: %s\n", strings.Join(template.Volumes, ", "))
 	}
+	if len(template.CapAdd) == 0 {
+		fmt.Println("Cap add: none")
+	} else {
+		fmt.Printf("Cap add: %s\n", strings.Join(template.CapAdd, ", "))
+	}
 	if len(template.RequiredAddons) == 0 {
 		fmt.Println("Required add-ons: none")
 	} else {
@@ -183,6 +188,11 @@ func templateDeployCmd(cfg config.Config, args []string) error {
 		} else {
 			fmt.Printf("volumes: %s\n", strings.Join(plan.Volumes, ", "))
 		}
+		if len(plan.CapAdd) == 0 {
+			fmt.Println("cap_add: none")
+		} else {
+			fmt.Printf("cap_add: %s\n", strings.Join(plan.CapAdd, ", "))
+		}
 		if len(plan.RequiredAddons) == 0 {
 			fmt.Println("required_addons: none")
 		} else {
@@ -225,6 +235,7 @@ func templateDeployCmd(cfg config.Config, args []string) error {
 		DB: database, Secrets: secretManager, Deployer: deployer,
 		Registry: registryManager, Services: serviceManager, Notifier: notifier,
 		DataDir: cfg.DataDir, RootCtx: ctx, Logger: slog.Default(),
+		VolumeRemover: dockerClient, RouteDeleter: caddyClient,
 	})
 	service := templates.NewService(templates.Options{
 		DB: database, Secrets: secretManager, Services: serviceManager,
@@ -258,6 +269,9 @@ func templateDeployCmd(cfg config.Config, args []string) error {
 	}
 	stored, err := database.GetDeployment(ctx, result.DeploymentID)
 	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return fmt.Errorf("template deploy %s failed before becoming active; project and created volumes were cleaned up", id)
+		}
 		return err
 	}
 	if stored.Status != db.DeployActive {

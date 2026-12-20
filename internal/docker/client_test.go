@@ -228,3 +228,40 @@ func TestProjectVolumeNameAndContainerBinds(t *testing.T) {
 		t.Fatal("unsafe volume name accepted")
 	}
 }
+
+func TestContainerConfigsExplicitCapAddKeepsDropAll(t *testing.T) {
+	spec := testSpec()
+	spec.CapAdd = []string{"CHOWN", "SETGID", "SETUID"}
+	_, host := containerConfigs(spec)
+	if len(host.CapDrop) != 1 || host.CapDrop[0] != "ALL" {
+		t.Fatalf("CapDrop = %v, want unconditional ALL", host.CapDrop)
+	}
+	if len(host.CapAdd) != 3 || host.CapAdd[0] != "CHOWN" || host.CapAdd[2] != "SETUID" {
+		t.Fatalf("CapAdd = %v", host.CapAdd)
+	}
+	if len(host.SecurityOpt) != 1 || host.SecurityOpt[0] != "no-new-privileges" {
+		t.Fatalf("SecurityOpt = %v", host.SecurityOpt)
+	}
+}
+
+func TestCapAddValidationAllowlist(t *testing.T) {
+	for _, capability := range []string{"CHOWN", "NET_BIND_SERVICE", "SETGID", "SETUID"} {
+		if err := ValidateCapAdd(capability); err != nil {
+			t.Fatalf("%q rejected: %v", capability, err)
+		}
+	}
+	for _, capability := range []string{"ALL", "SYS_ADMIN", "NET_ADMIN", "setuid", "", "CAP_SETUID"} {
+		if err := ValidateCapAdd(capability); err == nil {
+			t.Fatalf("%q accepted", capability)
+		}
+	}
+	spec := testSpec()
+	spec.CapAdd = []string{"SETUID", "SETUID"}
+	if err := spec.validate(); err == nil {
+		t.Fatal("duplicate cap_add accepted")
+	}
+	spec.CapAdd = []string{"SYS_ADMIN"}
+	if err := spec.validate(); err == nil {
+		t.Fatal("privileged cap_add accepted")
+	}
+}

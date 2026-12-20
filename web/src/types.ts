@@ -258,6 +258,7 @@ export interface AppTemplate {
   memory_limit_mb: number;
   cpu_cores: number;
   pids_limit: number;
+  cap_add?: string[];
   volumes: string[];
   env_defaults: Record<string, string>;
   required_addons: string[];

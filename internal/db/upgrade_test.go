@@ -47,8 +47,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 10 {
-		t.Fatalf("schema version = %d, want 10", version)
+	if version != 11 {
+		t.Fatalf("schema version = %d, want 11", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -84,8 +84,8 @@ func TestMigrationsFromV1(t *testing.T) {
 			s3_access_key_encrypted, s3_secret_key_encrypted, s3_retention_count,
 			s3_force_path_style FROM backup_config LIMIT 1`,
 		`SELECT upload_status, upload_error, remote_key FROM backup_runs LIMIT 1`,
-		`SELECT volumes_json FROM project_build_configs LIMIT 1`,
-		`SELECT server_id FROM projects LIMIT 1`,
+		`SELECT volumes_json, cap_add_json FROM project_build_configs LIMIT 1`,
+		`SELECT server_id, template_initial_pending FROM projects LIMIT 1`,
 		`SELECT id, name, mode, host, ssh_port, ssh_user, ssh_key_encrypted, agent_token_hash, status, last_seen_at, created_at FROM servers LIMIT 1`,
 	} {
 		if _, err := database.Writer().Exec(query); err != nil {
@@ -136,8 +136,8 @@ func TestMigrationV7ToV8PreservesBackupConfig(t *testing.T) {
 	defer database.Close()
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 10 {
-		t.Fatalf("schema version = %d, %v; want 10", version, err)
+	if err != nil || version != 11 {
+		t.Fatalf("schema version = %d, %v; want 11", version, err)
 	}
 	cfg, err := database.GetBackupConfig(ctx)
 	if err != nil {
@@ -209,8 +209,8 @@ func TestMigrationV8ToV9PreservesBuildConfig(t *testing.T) {
 	defer database.Close()
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 10 {
-		t.Fatalf("schema version = %d, %v; want 10", version, err)
+	if err != nil || version != 11 {
+		t.Fatalf("schema version = %d, %v; want 11", version, err)
 	}
 	cfg, err := database.GetBuildConfig(ctx, "prj_legacy")
 	if err != nil {
@@ -267,8 +267,8 @@ func TestMigrationV9ToV10SeedsLocalServer(t *testing.T) {
 	defer database.Close()
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 10 {
-		t.Fatalf("schema version = %d, %v; want 10", version, err)
+	if err != nil || version != 11 {
+		t.Fatalf("schema version = %d, %v; want 11", version, err)
 	}
 	local, err := database.GetServer(ctx, "local")
 	if err != nil {
@@ -372,8 +372,8 @@ func TestMigrationV9PopulatedToV10(t *testing.T) {
 	}
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 10 {
-		t.Fatalf("schema version = %d, %v; want 10", version, err)
+	if err != nil || version != 11 {
+		t.Fatalf("schema version = %d, %v; want 11", version, err)
 	}
 	servers, err := database.ListServers(ctx)
 	if err != nil {
@@ -466,7 +466,7 @@ func TestMigrationV9PopulatedToV10(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	if version, err := reopened.SchemaVersion(ctx); err != nil || version != 10 {
+	if version, err := reopened.SchemaVersion(ctx); err != nil || version != 11 {
 		t.Fatalf("reopened schema version = %d err=%v", version, err)
 	}
 	servers, err = reopened.ListServers(ctx)

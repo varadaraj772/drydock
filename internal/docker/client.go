@@ -42,6 +42,25 @@ const (
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
+// allowedCapAdd lists the minimal Linux capabilities templates may re-add
+// after Drydock drops every capability by default. Privileged capabilities such
+// as SYS_ADMIN, SYS_PTRACE, NET_ADMIN and ALL are intentionally rejected.
+var allowedCapAdd = map[string]struct{}{
+	"CHOWN":            {},
+	"NET_BIND_SERVICE": {},
+	"SETGID":           {},
+	"SETUID":           {},
+}
+
+// ValidateCapAdd checks that a capability name is one of the small allowlisted
+// capabilities Drydock permits templates to add explicitly.
+func ValidateCapAdd(value string) error {
+	if _, ok := allowedCapAdd[value]; !ok {
+		return fmt.Errorf("docker: unsupported cap_add %q", value)
+	}
+	return nil
+}
+
 // defaultLogConfig keeps container stdout/stderr bounded on small hosts.
 var defaultLogConfig = container.LogConfig{
 	Type: "json-file",
@@ -598,6 +617,7 @@ type ContainerSpec struct {
 	PidsLimit     int64
 	ExtraNetworks []string
 	Volumes       []VolumeMount
+	CapAdd        []string
 }
 
 func (s ContainerSpec) port() nat.Port {
@@ -626,6 +646,16 @@ func (s ContainerSpec) validate() error {
 	}
 	if !safeName.MatchString(s.Name) {
 		return fmt.Errorf("docker: invalid container name %q", s.Name)
+	}
+	seenCaps := make(map[string]struct{}, len(s.CapAdd))
+	for _, capability := range s.CapAdd {
+		if err := ValidateCapAdd(capability); err != nil {
+			return err
+		}
+		if _, exists := seenCaps[capability]; exists {
+			return fmt.Errorf("docker: duplicate cap_add %q", capability)
+		}
+		seenCaps[capability] = struct{}{}
 	}
 	seenTargets := make(map[string]struct{}, len(s.Volumes))
 	for _, mount := range s.Volumes {
@@ -682,6 +712,7 @@ func containerConfigs(spec ContainerSpec) (*container.Config, *container.HostCon
 			port: []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: ""}},
 		},
 		CapDrop:     strslice.StrSlice{"ALL"},
+		CapAdd:      strslice.StrSlice(append([]string(nil), spec.CapAdd...)),
 		SecurityOpt: []string{"no-new-privileges"},
 		LogConfig:   defaultLogConfig,
 		Resources: container.Resources{

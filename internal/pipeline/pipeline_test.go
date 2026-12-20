@@ -12,6 +12,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/builder"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/deploy"
+	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/redact"
@@ -600,4 +601,207 @@ func TestRollbackCreatesNewDeployment(t *testing.T) {
 		t.Fatal("rollback deploy not started")
 	}
 	p.Wait()
+}
+
+type fakeVolumeRemover struct {
+	mu      sync.Mutex
+	removed []string
+}
+
+func (f *fakeVolumeRemover) RemoveVolume(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, name)
+	return nil
+}
+
+func (f *fakeVolumeRemover) snapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.removed...)
+}
+
+type fakeRouteDeleter struct {
+	mu      sync.Mutex
+	deleted []string
+}
+
+func (f *fakeRouteDeleter) DeleteRoute(_ context.Context, projectID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deleted = append(f.deleted, projectID)
+	return nil
+}
+
+func (f *fakeRouteDeleter) snapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.deleted...)
+}
+
+func TestDeployImagePassesCapAddAndClearsTemplatePending(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeRemote)
+	cfg, err := d.GetBuildConfig(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CapAdd = []string{"CHOWN", "SETGID", "SETUID"}
+	if err := d.SaveBuildConfig(context.Background(), *cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetProjectTemplateInitialPending(context.Background(), project.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	dep := &fakeDeployer{ch: make(chan deploy.Request, 1)}
+	p := newPipeline(d, &fakeBuilder{}, dep, db.BuildModeRemote)
+	defer p.Wait()
+	if _, err := p.DeployImage(context.Background(), project.ID, "app:1", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-dep.ch:
+		if len(req.CapAdd) != 3 || req.CapAdd[0] != "CHOWN" || req.CapAdd[2] != "SETUID" {
+			t.Fatalf("deploy cap_add = %v", req.CapAdd)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deploy not called")
+	}
+	p.Wait()
+	stored, err := d.GetProject(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.TemplateInitialPending {
+		t.Fatal("template initial pending flag was not cleared after success")
+	}
+}
+
+func TestFailedInitialTemplateDeployCleansUpProjectVolumesAndRoute(t *testing.T) {
+	d, err := db.Open(context.Background(), db.Options{Path: filepath.Join(t.TempDir(), "drydock.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	ctx := context.Background()
+	project, err := d.CreateProject(ctx, "Template App", "template-app", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := d.GetBuildConfig(ctx, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Volumes = []string{"/app/data"}
+	if err := d.SaveBuildConfig(ctx, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.UpsertRoute(ctx, project.ID, "template.example.com", "drydock_route_"+project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetProjectTemplateInitialPending(ctx, project.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	remover := &fakeVolumeRemover{}
+	routes := &fakeRouteDeleter{}
+	deployer := &fakeDeployer{db: d, err: errors.New("health check: connection refused"), status: db.DeployFailed}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: deployer,
+		VolumeRemover: remover, RouteDeleter: routes,
+		DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	if _, err := p.DeployImage(ctx, project.ID, "louislam/uptime-kuma:1", ""); err != nil {
+		t.Fatal(err)
+	}
+	p.Wait()
+	if _, err := d.GetProject(ctx, project.ID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("failed template project was not removed: %v", err)
+	}
+	wantVolume, err := docker.ProjectVolumeName(project.ID, "/app/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := remover.snapshot(); len(got) != 1 || got[0] != wantVolume {
+		t.Fatalf("removed volumes = %v, want %s", got, wantVolume)
+	}
+	if got := routes.snapshot(); len(got) != 1 || got[0] != project.ID {
+		t.Fatalf("deleted routes = %v, want %s", got, project.ID)
+	}
+}
+
+func TestFailedLaterDeployKeepsHealthyTemplateProject(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeRemote)
+	remover := &fakeVolumeRemover{}
+	routes := &fakeRouteDeleter{}
+	deployer := &fakeDeployer{db: d, err: errors.New("health check: connection refused"), status: db.DeployFailed}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: fakeSecrets{r: redact.New()}, Deployer: deployer,
+		VolumeRemover: remover, RouteDeleter: routes,
+		DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	if _, err := p.DeployImage(context.Background(), project.ID, "app:2", ""); err != nil {
+		t.Fatal(err)
+	}
+	p.Wait()
+	if _, err := d.GetProject(context.Background(), project.ID); err != nil {
+		t.Fatalf("established project was removed after later failure: %v", err)
+	}
+	if len(remover.snapshot()) != 0 || len(routes.snapshot()) != 0 {
+		t.Fatalf("established project cleaned up: volumes=%v routes=%v", remover.snapshot(), routes.snapshot())
+	}
+}
+
+type failingRuntimeSecrets struct {
+	fakeSecrets
+}
+
+func (failingRuntimeSecrets) RuntimeEnv(context.Context, string) ([]string, error) {
+	return nil, errors.New("runtime env failed")
+}
+
+func TestFailedTemplatePreparationCleansUpProject(t *testing.T) {
+	d, err := db.Open(context.Background(), db.Options{Path: filepath.Join(t.TempDir(), "drydock.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	ctx := context.Background()
+	project, err := d.CreateProject(ctx, "Template Prep", "template-prep", "", "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := d.GetBuildConfig(ctx, project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Volumes = []string{"/app/data"}
+	if err := d.SaveBuildConfig(ctx, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetProjectTemplateInitialPending(ctx, project.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	remover := &fakeVolumeRemover{}
+	routes := &fakeRouteDeleter{}
+	p := pipeline.New(pipeline.Options{
+		DB: d, Secrets: failingRuntimeSecrets{fakeSecrets{r: redact.New()}},
+		Deployer: &fakeDeployer{}, VolumeRemover: remover, RouteDeleter: routes,
+		DataDir: tTemp(), RootCtx: context.Background(),
+	})
+	if _, err := p.DeployImage(ctx, project.ID, "louislam/uptime-kuma:1", ""); err != nil {
+		t.Fatal(err)
+	}
+	p.Wait()
+	if _, err := d.GetProject(ctx, project.ID); !errors.Is(err, db.ErrNotFound) {
+		t.Fatalf("failed template project was not cleaned up: %v", err)
+	}
+	wantVolume, err := docker.ProjectVolumeName(project.ID, "/app/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := remover.snapshot(); len(got) != 1 || got[0] != wantVolume {
+		t.Fatalf("removed volumes = %v, want %s", got, wantVolume)
+	}
+	if got := routes.snapshot(); len(got) != 1 || got[0] != project.ID {
+		t.Fatalf("deleted routes = %v, want %s", got, project.ID)
+	}
 }

@@ -206,17 +206,19 @@ func run() error {
 		githubAPI = github.DefaultAPIBase
 	}
 	pipe := pipeline.New(pipeline.Options{
-		DB:       database,
-		Secrets:  manager,
-		Builder:  builder.New(builder.Options{RailpackBin: cfg.RailpackBin, BuildkitHost: os.Getenv("BUILDKIT_HOST"), ManageBuildKit: true, BuildMemoryBytes: cfg.BuildMemoryMB << 20, Logger: logger}),
-		Deployer: deployer,
-		Tokens:   githubTokens{db: database, secrets: manager, apiBase: githubAPI, http: &http.Client{Timeout: 25 * time.Second}},
-		Services: serviceManager,
-		Registry: registryManager,
-		Notifier: notifier,
-		DataDir:  cfg.DataDir,
-		Logger:   logger,
-		RootCtx:  ctx,
+		DB:            database,
+		Secrets:       manager,
+		Builder:       builder.New(builder.Options{RailpackBin: cfg.RailpackBin, BuildkitHost: os.Getenv("BUILDKIT_HOST"), ManageBuildKit: true, BuildMemoryBytes: cfg.BuildMemoryMB << 20, Logger: logger}),
+		Deployer:      deployer,
+		Tokens:        githubTokens{db: database, secrets: manager, apiBase: githubAPI, http: &http.Client{Timeout: 25 * time.Second}},
+		Services:      serviceManager,
+		Registry:      registryManager,
+		Notifier:      notifier,
+		DataDir:       cfg.DataDir,
+		Logger:        logger,
+		RootCtx:       ctx,
+		VolumeRemover: dockerClient,
+		RouteDeleter:  caddyClient,
 	})
 	deployer.Report = pipe.ReportStatus
 

@@ -204,6 +204,11 @@ export function TemplatesPage() {
                         <span>Requires {template.required_addons.join(", ")} add-on</span>
                       </div>
                     ) : null}
+                    {(template.cap_add || []).length > 0 ? (
+                      <div className="text-zinc-500">
+                        Cap add: <span className="font-mono text-zinc-400">{(template.cap_add || []).join(", ")}</span>
+                      </div>
+                    ) : null}
                     <div className="flex items-start gap-2">
                       <HardDrive className="mt-0.5 size-3.5 shrink-0 text-zinc-500" aria-hidden="true" />
                       <span className="font-mono text-[11px] text-zinc-500">
@@ -269,6 +274,12 @@ export function TemplatesPage() {
                   <div>
                     <span className="text-zinc-400">Add-ons:</span>{" "}
                     {selected.required_addons.length > 0 ? selected.required_addons.join(", ") : "none"}
+                  </div>
+                  <div>
+                    <span className="text-zinc-400">Cap add:</span>{" "}
+                    {(selected.cap_add || []).length > 0
+                      ? (selected.cap_add || []).join(", ")
+                      : "none (all capabilities dropped)"}
                   </div>
                 </div>
 

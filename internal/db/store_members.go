@@ -104,5 +104,6 @@ func prefixedProjectColumns(alias string) string {
 		%[1]s.source_type, %[1]s.image_ref, COALESCE(%[1]s.registry_id, ''),
 		%[1]s.previous_healthy_image_ref, %[1]s.previous_healthy_image_id,
 		%[1]s.previous_healthy_commit_sha, %[1]s.previous_healthy_config,
-		COALESCE(NULLIF(%[1]s.server_id, ''), 'local'), %[1]s.created_at, %[1]s.updated_at`, alias)
+		COALESCE(NULLIF(%[1]s.server_id, ''), 'local'), %[1]s.template_initial_pending,
+		%[1]s.created_at, %[1]s.updated_at`, alias)
 }

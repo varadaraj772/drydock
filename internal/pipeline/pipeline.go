@@ -18,6 +18,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/builder"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/deploy"
+	"github.com/varadaraj772/drydock/internal/docker"
 	"github.com/varadaraj772/drydock/internal/logstream"
 	"github.com/varadaraj772/drydock/internal/notify"
 	"github.com/varadaraj772/drydock/internal/redact"
@@ -46,6 +47,17 @@ type ImageBuilder interface {
 // Deployer is the deploy engine surface used by the pipeline.
 type Deployer interface {
 	Deploy(ctx context.Context, req deploy.Request) (*db.Deployment, error)
+}
+
+// VolumeRemover removes a named volume when an initial template deployment
+// fails before becoming active.
+type VolumeRemover interface {
+	RemoveVolume(ctx context.Context, name string) error
+}
+
+// RouteDeleter removes a project route from the reverse proxy.
+type RouteDeleter interface {
+	DeleteRoute(ctx context.Context, projectID string) error
 }
 
 // SecretProvider is the secrets surface used by the pipeline.
@@ -80,34 +92,38 @@ type Notifier interface {
 
 // Options wires the pipeline.
 type Options struct {
-	DB       *db.DB
-	Secrets  SecretProvider
-	Builder  ImageBuilder
-	Deployer Deployer
-	Tokens   TokenSource
-	Services ServiceProvider
-	Registry RegistryProvider
-	Notifier Notifier
-	Hub      *logstream.Hub
-	DataDir  string
-	Logger   *slog.Logger
-	RootCtx  context.Context
+	DB            *db.DB
+	Secrets       SecretProvider
+	Builder       ImageBuilder
+	Deployer      Deployer
+	Tokens        TokenSource
+	Services      ServiceProvider
+	Registry      RegistryProvider
+	Notifier      Notifier
+	Hub           *logstream.Hub
+	DataDir       string
+	Logger        *slog.Logger
+	RootCtx       context.Context
+	VolumeRemover VolumeRemover
+	RouteDeleter  RouteDeleter
 }
 
 // Pipeline launches background build and deploy jobs.
 type Pipeline struct {
-	db       *db.DB
-	secrets  SecretProvider
-	builder  ImageBuilder
-	deployer Deployer
-	tokens   TokenSource
-	services ServiceProvider
-	registry RegistryProvider
-	notifier Notifier
-	hub      *logstream.Hub
-	dataDir  string
-	log      *slog.Logger
-	root     context.Context
+	db            *db.DB
+	secrets       SecretProvider
+	builder       ImageBuilder
+	deployer      Deployer
+	tokens        TokenSource
+	services      ServiceProvider
+	registry      RegistryProvider
+	notifier      Notifier
+	hub           *logstream.Hub
+	dataDir       string
+	log           *slog.Logger
+	root          context.Context
+	volumeRemover VolumeRemover
+	routeDeleter  RouteDeleter
 
 	lockMu sync.Mutex
 	locks  map[string]*projectGate
@@ -157,7 +173,8 @@ func New(opts Options) *Pipeline {
 		db: opts.DB, secrets: opts.Secrets, builder: opts.Builder, deployer: opts.Deployer,
 		tokens: opts.Tokens, services: opts.Services, registry: opts.Registry, notifier: opts.Notifier,
 		hub: opts.Hub, dataDir: opts.DataDir, log: opts.Logger,
-		root: opts.RootCtx, locks: make(map[string]*projectGate),
+		root: opts.RootCtx, volumeRemover: opts.VolumeRemover, routeDeleter: opts.RouteDeleter,
+		locks: make(map[string]*projectGate),
 	}
 }
 
@@ -514,6 +531,7 @@ func (p *Pipeline) runDeployLockedWithOptions(projectID, deploymentID string, co
 		RegistryAuth:  p.registryAuth(ctx, project),
 		ExtraNetworks: extraNetworks,
 		Volumes:       append([]string(nil), cfg.Volumes...),
+		CapAdd:        append([]string(nil), cfg.CapAdd...),
 		ConfigOnly:    configOnly,
 		ImageID:       imageID,
 	})
@@ -523,6 +541,44 @@ func (p *Pipeline) runDeployLockedWithOptions(projectID, deploymentID string, co
 		p.writeLog(projectID, deploymentID, "Deployment active")
 	}
 	p.emitDeploymentEvent(projectID, deploymentID)
+	if err == nil {
+		if project.TemplateInitialPending {
+			if clearErr := p.db.SetProjectTemplateInitialPending(ctx, project.ID, false); clearErr != nil {
+				p.log.Warn("clear template initial pending flag failed", "project", project.ID, "err", clearErr)
+			}
+		}
+		return
+	}
+	if project.TemplateInitialPending {
+		p.cleanupFailedTemplateProject(project, cfg)
+	}
+}
+
+func (p *Pipeline) cleanupFailedTemplateProject(project *db.Project, cfg *db.BuildConfig) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if p.routeDeleter != nil {
+		if err := p.routeDeleter.DeleteRoute(ctx, project.ID); err != nil {
+			p.log.Warn("remove Caddy route for failed template project failed", "project", project.ID, "err", err)
+		}
+	}
+	if p.volumeRemover != nil && cfg != nil {
+		for _, target := range cfg.Volumes {
+			name, err := docker.ProjectVolumeName(project.ID, target)
+			if err != nil {
+				p.log.Warn("derive volume name for failed template project failed", "project", project.ID, "target", target, "err", err)
+				continue
+			}
+			if err := p.volumeRemover.RemoveVolume(ctx, name); err != nil {
+				p.log.Warn("remove volume for failed template project failed", "project", project.ID, "volume", name, "err", err)
+			}
+		}
+	}
+	if err := p.db.DeleteProject(ctx, project.ID); err != nil {
+		p.log.Error("remove failed template project failed", "project", project.ID, "err", err)
+		return
+	}
+	p.log.Info("cleaned up failed initial template deployment", "project", project.ID, "slug", project.Slug)
 }
 
 // emitDeploymentEvent sends a terminal deployment outcome to notification
@@ -642,6 +698,10 @@ func (p *Pipeline) failBuild(deploymentID string, cause error) {
 		_ = p.db.UpdateDeployment(ctx, dep)
 		p.writeLog(dep.ProjectID, deploymentID, "Failed: "+cause.Error())
 		p.emitDeploymentEvent(dep.ProjectID, deploymentID)
+		if project, projectErr := p.db.GetProject(ctx, dep.ProjectID); projectErr == nil && project.TemplateInitialPending {
+			cfg, _ := p.db.GetBuildConfig(ctx, dep.ProjectID)
+			p.cleanupFailedTemplateProject(project, cfg)
+		}
 	} else {
 		p.log.Error("record build failure", "deployment", deploymentID, "err", err)
 	}

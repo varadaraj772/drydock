@@ -41,6 +41,7 @@ type DeployPlan struct {
 	MemoryLimitMB    int64    `json:"memory_limit_mb"`
 	CPUCores         float64  `json:"cpu_cores"`
 	PidsLimit        int64    `json:"pids_limit"`
+	CapAdd           []string `json:"cap_add,omitempty"`
 	Volumes          []string `json:"volumes"`
 	RequiredAddons   []string `json:"required_addons,omitempty"`
 	EnvKeys          []string `json:"env_keys"`
@@ -173,6 +174,7 @@ func planFor(template Template, input DeployInput) (DeployPlan, error) {
 		Port: template.Port, HealthPath: template.HealthPath,
 		MemoryLimitMB: template.MemoryLimitMB, CPUCores: template.CPUCores,
 		PidsLimit:      template.PidsLimit,
+		CapAdd:         append([]string{}, template.CapAdd...),
 		Volumes:        append([]string{}, template.Volumes...),
 		RequiredAddons: append([]string{}, template.RequiredAddons...),
 		EnvKeys:        EnvKeys(template), GeneratedSecrets: GeneratedSecretKeys(template),
@@ -250,6 +252,9 @@ func (s *Service) Deploy(ctx context.Context, id string, input DeployInput) (*De
 	attached, err := s.provisionAddons(ctx, project.ID, plan.Slug, *template)
 	if err != nil {
 		return nil, err
+	}
+	if err := s.db.SetProjectTemplateInitialPending(ctx, project.ID, true); err != nil {
+		return nil, fmt.Errorf("templates: mark initial deployment: %w", err)
 	}
 	dep, err := s.deployer.DeployImage(ctx, project.ID, template.Image, "")
 	if err != nil {
@@ -376,6 +381,7 @@ func buildConfigFor(projectID string, template Template) db.BuildConfig {
 		CPUCores:       template.CPUCores,
 		PidsLimit:      template.PidsLimit,
 		Volumes:        append([]string{}, template.Volumes...),
+		CapAdd:         append([]string{}, template.CapAdd...),
 	}
 }
 

@@ -37,6 +37,7 @@ type buildDTO struct {
 	PidsLimit          int64    `json:"pids_limit"`
 	BuildMemoryLimitMB int64    `json:"build_memory_limit_mb"`
 	Volumes            []string `json:"volumes"`
+	CapAdd             []string `json:"cap_add,omitempty"`
 }
 
 func buildDTOFrom(b *db.BuildConfig) buildDTO {
@@ -47,13 +48,17 @@ func buildDTOFrom(b *db.BuildConfig) buildDTO {
 	if volumes == nil {
 		volumes = []string{}
 	}
+	capAdd := append([]string{}, b.CapAdd...)
+	if len(capAdd) == 0 {
+		capAdd = nil
+	}
 	return buildDTO{
 		Mode: b.BuildMode, DockerfilePath: b.DockerfilePath, InstallCmd: b.InstallCmd,
 		BuildCmd: b.BuildCmd, StartCmd: b.StartCmd, OutputDir: b.OutputDir,
 		HealthPath: b.HealthPath, ContainerPort: b.ContainerPort,
 		MemoryBytes: b.MemoryBytes, NanoCPUs: b.NanoCPUs,
 		MemoryLimitMB: b.MemoryLimitMB, CPUCores: b.CPUCores, PidsLimit: b.PidsLimit,
-		BuildMemoryLimitMB: b.BuildMemoryLimitMB, Volumes: volumes,
+		BuildMemoryLimitMB: b.BuildMemoryLimitMB, Volumes: volumes, CapAdd: capAdd,
 	}
 }
 

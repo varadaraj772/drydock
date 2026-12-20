@@ -1,6 +1,7 @@
 // Package mcp exposes Drydock through the Model Context Protocol over stdio.
-// Every response is passed through the secret redactor and no tool returns
-// environment values, passwords or webhook URLs.
+// Tool responses never return environment values, passwords or webhook URLs.
+// Dynamic results pass through the secret redactor; static embedded template
+// metadata redacts its generated-secret placeholders explicitly.
 package mcp
 
 import (
@@ -24,6 +25,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/metrics"
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/prune"
+	"github.com/varadaraj772/drydock/internal/redact"
 	"github.com/varadaraj772/drydock/internal/secrets"
 	"github.com/varadaraj772/drydock/internal/templates"
 )
@@ -218,17 +220,24 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (callResult,
 	if err != nil {
 		return callResult{}, err
 	}
-	text, err := s.encode(value)
+	text, err := s.encodeResult(params.Name, value)
 	if err != nil {
 		return callResult{}, err
 	}
 	return callResult{Content: []content{{Type: "text", Text: text}}}, nil
 }
 
-func (s *Server) encode(value any) (string, error) {
+func (s *Server) encodeResult(toolName string, value any) (string, error) {
 	data, err := json.Marshal(value)
 	if err != nil {
 		return "", fmt.Errorf("encode result: %w", err)
+	}
+	// Template output is static embedded registry metadata with generated-secret
+	// placeholders explicitly redacted in listTemplates. Running it through the
+	// shared project-env redactor would mask ordinary defaults such as port
+	// numbers and TZ values whenever a project uses the same value.
+	if toolName == "list_templates" {
+		return string(data), nil
 	}
 	return s.redactString(string(data)), nil
 }
@@ -640,7 +649,23 @@ func (s *Server) listTemplates() (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"templates": list}, nil
+	out := make([]templates.Template, 0, len(list))
+	for _, template := range list {
+		clean := template
+		clean.CapAdd = append([]string(nil), template.CapAdd...)
+		clean.Volumes = append([]string(nil), template.Volumes...)
+		clean.RequiredAddons = append([]string(nil), template.RequiredAddons...)
+		clean.EnvDefaults = make(map[string]string, len(template.EnvDefaults))
+		for key, value := range template.EnvDefaults {
+			if templates.IsSecretPlaceholder(value) {
+				clean.EnvDefaults[key] = redact.Replacement
+			} else {
+				clean.EnvDefaults[key] = value
+			}
+		}
+		out = append(out, clean)
+	}
+	return map[string]any{"templates": out}, nil
 }
 
 func (s *Server) doctor(ctx context.Context) (any, error) {

@@ -338,6 +338,12 @@ var migrations = [][]string{
 				strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
 				strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
 	},
+	// 11: template capability additions and cleanup marker for failed initial
+	// template deployments
+	{
+		`ALTER TABLE project_build_configs ADD COLUMN cap_add_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE projects ADD COLUMN template_initial_pending INTEGER NOT NULL DEFAULT 0`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

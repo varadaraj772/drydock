@@ -86,6 +86,7 @@ type projectUpsertRequest struct {
 	PidsLimit          int64    `json:"pids_limit"`
 	BuildMemoryLimitMB int64    `json:"build_memory_limit_mb"`
 	Volumes            []string `json:"volumes"`
+	CapAdd             []string `json:"cap_add"`
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -267,6 +268,19 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 		seenVolumes[target] = struct{}{}
 		volumes = append(volumes, target)
 	}
+	capAdd := make([]string, 0, len(req.CapAdd))
+	seenCaps := make(map[string]struct{}, len(req.CapAdd))
+	for _, raw := range req.CapAdd {
+		capability := strings.TrimSpace(raw)
+		if err := docker.ValidateCapAdd(capability); err != nil {
+			return nil, err
+		}
+		if _, exists := seenCaps[capability]; exists {
+			return nil, fmt.Errorf("duplicate cap_add %q", capability)
+		}
+		seenCaps[capability] = struct{}{}
+		capAdd = append(capAdd, capability)
+	}
 	path := req.HealthPath
 	if !strings.HasPrefix(path, "/") && path != "tcp" {
 		if !strings.HasPrefix(path, "tcp://") && !strings.HasPrefix(path, "http") {
@@ -279,7 +293,7 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 		OutputDir: req.OutputDir, HealthPath: path, ContainerPort: req.ContainerPort,
 		MemoryBytes: req.MemoryBytes, NanoCPUs: req.NanoCPUs,
 		MemoryLimitMB: req.MemoryLimitMB, CPUCores: req.CPUCores, PidsLimit: req.PidsLimit,
-		BuildMemoryLimitMB: req.BuildMemoryLimitMB, Volumes: volumes,
+		BuildMemoryLimitMB: req.BuildMemoryLimitMB, Volumes: volumes, CapAdd: capAdd,
 	}, nil
 }
 
@@ -415,9 +429,14 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 			s.log.Warn("refresh redaction after webhook secret failed", "err", err)
 		}
 	}
-	if req.Volumes == nil {
+	if req.Volumes == nil || req.CapAdd == nil {
 		if existing, err := s.db.GetBuildConfig(r.Context(), project.ID); err == nil {
-			req.Volumes = append([]string(nil), existing.Volumes...)
+			if req.Volumes == nil {
+				req.Volumes = append([]string(nil), existing.Volumes...)
+			}
+			if req.CapAdd == nil {
+				req.CapAdd = append([]string(nil), existing.CapAdd...)
+			}
 		}
 	}
 	build, err := buildFromRequest(req, project.ID)
