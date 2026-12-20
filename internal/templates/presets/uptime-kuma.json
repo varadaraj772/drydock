@@ -1,0 +1,20 @@
+{
+  "id": "uptime-kuma",
+  "name": "Uptime Kuma",
+  "description": "Self-hosted uptime monitoring with a compact SQLite database and a single persistent data volume.",
+  "category": "Monitoring",
+  "image": "louislam/uptime-kuma:1",
+  "port": 3001,
+  "health_path": "/",
+  "memory_limit_mb": 256,
+  "cpu_cores": 0.5,
+  "pids_limit": 128,
+  "volumes": [
+    "/app/data"
+  ],
+  "env_defaults": {
+    "TZ": "UTC",
+    "UPTIME_KUMA_PORT": "3001"
+  },
+  "required_addons": []
+}

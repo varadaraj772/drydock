@@ -31,6 +31,7 @@ type fakeRuntime struct {
 	inspectImageCalls int
 	inspectImageID    string
 	inspectImageErr   error
+	volumes           []string
 }
 
 func (f *fakeRuntime) EnsureNetwork(_ context.Context, projectID string) (string, error) {
@@ -108,6 +109,13 @@ func (f *fakeRuntime) Remove(_ context.Context, id string) error {
 	defer f.mu.Unlock()
 	f.removed = append(f.removed, id)
 	return f.removeErr
+}
+
+func (f *fakeRuntime) EnsureVolume(_ context.Context, name string, _ map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.volumes = append(f.volumes, name)
+	return f.ensureErr
 }
 
 type fakeProxy struct {
@@ -319,6 +327,35 @@ func TestDeploySuccessSwapsAndDrainsOld(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("pruner was not invoked")
+	}
+}
+
+func TestDeployMountsPersistentVolumes(t *testing.T) {
+	d := newDB(t)
+	f := setupFixture(t, d, false)
+	rt := &fakeRuntime{}
+	px := &fakeProxy{}
+	e := testEngine(d, rt, px, nil, fakeProber{})
+	dep, err := e.Deploy(context.Background(), deploy.Request{
+		ProjectID: f.project.ID, DeploymentID: f.current.ID,
+		Volumes: []string{"/app/data"},
+	})
+	if err != nil {
+		t.Fatalf("deploy with volume: %v", err)
+	}
+	if dep.Status != db.DeployActive {
+		t.Fatalf("status = %s", dep.Status)
+	}
+	wantVolume, err := docker.ProjectVolumeName(f.project.ID, "/app/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rt.volumes) != 1 || rt.volumes[0] != wantVolume {
+		t.Fatalf("ensured volumes = %v, want %s", rt.volumes, wantVolume)
+	}
+	if len(rt.createSpec.Volumes) != 1 || rt.createSpec.Volumes[0].Name != wantVolume ||
+		rt.createSpec.Volumes[0].Target != "/app/data" {
+		t.Fatalf("container volumes = %+v", rt.createSpec.Volumes)
 	}
 }
 

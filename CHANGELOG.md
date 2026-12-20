@@ -3,6 +3,45 @@
 All notable changes to Drydock are documented here. The project follows
 semantic versioning for release tags.
 
+## v0.2.4
+
+Schema v9 adds `volumes_json` to `project_build_configs` so application
+containers can mount deterministic persistent named volumes across blue/green
+deployments and config reloads. Opening an older database applies the
+forward-only migration automatically.
+
+### Added
+
+- Embedded one-click application templates bundled with `go:embed` for
+  `uptime-kuma`, `pocketbase`, `umami`, `vaultwarden` and `n8n`. Each strict JSON
+  preset defines its image, port, health path, resource caps, persistent volume
+  paths, environment defaults and required database add-ons.
+- Safe secret placeholders in template environment defaults are generated with
+  `crypto/rand` during deployment and stored as AES-256-GCM encrypted project
+  variables. Generated values join the shared redaction index and are never
+  returned by the API or preview output.
+- Template deployment orchestrates the existing project, route, encrypted
+  environment, optional database add-on and standard image deployment pipeline:
+  an existing compatible add-on is reused and linked when available, otherwise
+  a new PostgreSQL, Redis or MongoDB add-on is provisioned.
+- CLI commands `drydock template list [--json]`,
+  `drydock template show <id> [--json]` and
+  `drydock template deploy <id> --name <project> [--domain <domain>]
+  [--dry-run]`. Dry-run previews are side-effect free.
+- API endpoints `GET /api/templates`, `GET /api/templates/{id}` and
+  `POST /api/templates/{id}/deploy`, plus read-only MCP tool `list_templates`.
+- Dashboard Templates route with template cards, resource and volume details,
+  environment defaults, required add-ons, project name and optional domain
+  inputs and a one-click deploy action.
+- Persistent application volumes: templates mount named Docker volumes derived
+  deterministically from project and container path. Volumes survive rollbacks,
+  reloads and project deletion and are never pruned by image garbage collection.
+
+### Changed
+
+- SQLite schema is now version 9. Build configuration API responses include the
+  persistent `volumes` list.
+
 ## v0.2.3
 
 Schema v8 extends `backup_config` with encrypted off-site S3 settings and

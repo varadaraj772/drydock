@@ -46,8 +46,8 @@ func TestMigrationsFromV1(t *testing.T) {
 	}
 	defer database.Close()
 	version, _ := database.SchemaVersion(context.Background())
-	if version != 8 {
-		t.Fatalf("schema version = %d, want 8", version)
+	if version != 9 {
+		t.Fatalf("schema version = %d, want 9", version)
 	}
 	keys, err := database.ListEnvKeys(context.Background(), "prj_legacy")
 	if err != nil {
@@ -83,6 +83,7 @@ func TestMigrationsFromV1(t *testing.T) {
 			s3_access_key_encrypted, s3_secret_key_encrypted, s3_retention_count,
 			s3_force_path_style FROM backup_config LIMIT 1`,
 		`SELECT upload_status, upload_error, remote_key FROM backup_runs LIMIT 1`,
+		`SELECT volumes_json FROM project_build_configs LIMIT 1`,
 	} {
 		if _, err := database.Writer().Exec(query); err != nil {
 			t.Fatalf("missing migration column for %q: %v", query, err)
@@ -132,8 +133,8 @@ func TestMigrationV7ToV8PreservesBackupConfig(t *testing.T) {
 	defer database.Close()
 	ctx := context.Background()
 	version, err := database.SchemaVersion(ctx)
-	if err != nil || version != 8 {
-		t.Fatalf("schema version = %d, %v; want 8", version, err)
+	if err != nil || version != 9 {
+		t.Fatalf("schema version = %d, %v; want 9", version, err)
 	}
 	cfg, err := database.GetBackupConfig(ctx)
 	if err != nil {
@@ -160,5 +161,71 @@ func TestMigrationV7ToV8PreservesBackupConfig(t *testing.T) {
 	}
 	if !health.BackupConfigured || !health.BackupEnabled || health.BackupS3Enabled {
 		t.Fatalf("unexpected health: %+v", health)
+	}
+}
+
+// TestMigrationV8ToV9PreservesBuildConfig builds a version 8 database and
+// checks that the v9 volume column defaults to an empty JSON list without
+// changing existing resource limits.
+func TestMigrationV8ToV9PreservesBuildConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "drydock.db")
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		for _, stmt := range migrations[i] {
+			if _, err := raw.Exec(stmt); err != nil {
+				t.Fatalf("exec migration %d: %v", i+1, err)
+			}
+		}
+	}
+	if _, err := raw.Exec(`PRAGMA user_version = 8`); err != nil {
+		t.Fatal(err)
+	}
+	now := "2026-12-20T00:00:00Z"
+	if _, err := raw.Exec(`INSERT INTO projects (id, name, slug, repo_url, branch, repo_dir, created_at, updated_at)
+		VALUES ('prj_legacy', 'Legacy', 'legacy', '', 'main', '', ?, ?)`, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Exec(`INSERT INTO project_build_configs
+		(project_id, build_mode, dockerfile_path, health_path, container_port,
+		 memory_bytes, nano_cpus, memory_limit_mb, cpu_cores, pids_limit,
+		 build_memory_limit_mb, updated_at)
+		VALUES ('prj_legacy', 'remote', 'Dockerfile', '/healthz', 8080,
+		 134217728, 500000000, 128, 0.5, 64, 0, ?)`, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := raw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	database, err := Open(context.Background(), Options{Path: path})
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	defer database.Close()
+	ctx := context.Background()
+	version, err := database.SchemaVersion(ctx)
+	if err != nil || version != 9 {
+		t.Fatalf("schema version = %d, %v; want 9", version, err)
+	}
+	cfg, err := database.GetBuildConfig(ctx, "prj_legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ContainerPort != 8080 || cfg.MemoryLimitMB != 128 || cfg.CPUCores != 0.5 ||
+		cfg.PidsLimit != 64 || cfg.Volumes == nil || len(cfg.Volumes) != 0 {
+		t.Fatalf("upgraded build config = %+v", cfg)
+	}
+	cfg.Volumes = []string{"/data", "/config"}
+	if err := database.SaveBuildConfig(ctx, *cfg); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := database.GetBuildConfig(ctx, "prj_legacy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.Volumes) != 2 || reloaded.Volumes[0] != "/data" || reloaded.Volumes[1] != "/config" {
+		t.Fatalf("reloaded volumes = %v", reloaded.Volumes)
 	}
 }

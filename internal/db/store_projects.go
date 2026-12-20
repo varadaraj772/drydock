@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -175,13 +176,13 @@ func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig
 	row := d.reader.QueryRowContext(ctx, `SELECT project_id, build_mode, dockerfile_path,
 		install_cmd, build_cmd, start_cmd, output_dir, health_path, container_port,
 		memory_bytes, nano_cpus, memory_limit_mb, cpu_cores, pids_limit,
-		build_memory_limit_mb, updated_at
+		build_memory_limit_mb, volumes_json, updated_at
 		FROM project_build_configs WHERE project_id = ?`, projectID)
 	var b BuildConfig
-	var updated string
+	var updated, volumesJSON string
 	err := row.Scan(&b.ProjectID, &b.BuildMode, &b.DockerfilePath, &b.InstallCmd, &b.BuildCmd,
 		&b.StartCmd, &b.OutputDir, &b.HealthPath, &b.ContainerPort, &b.MemoryBytes, &b.NanoCPUs,
-		&b.MemoryLimitMB, &b.CPUCores, &b.PidsLimit, &b.BuildMemoryLimitMB, &updated)
+		&b.MemoryLimitMB, &b.CPUCores, &b.PidsLimit, &b.BuildMemoryLimitMB, &volumesJSON, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: build config %s", ErrNotFound, projectID)
 	}
@@ -189,8 +190,20 @@ func (d *DB) GetBuildConfig(ctx context.Context, projectID string) (*BuildConfig
 		return nil, fmt.Errorf("db: get build config: %w", err)
 	}
 	normalizeBuildConfig(&b)
+	b.Volumes = decodeVolumes(volumesJSON)
 	b.UpdatedAt = parseOrZero(updated)
 	return &b, nil
+}
+
+func decodeVolumes(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return []string{}
+	}
+	var volumes []string
+	if err := json.Unmarshal([]byte(raw), &volumes); err != nil || volumes == nil {
+		return []string{}
+	}
+	return volumes
 }
 
 func normalizeBuildConfig(b *BuildConfig) {
@@ -243,11 +256,19 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 		b.CPUCores = 1
 	}
 	b.NanoCPUs = int64(math.Round(b.CPUCores * 1_000_000_000))
-	_, err := d.writer.ExecContext(ctx, `INSERT INTO project_build_configs
+	if b.Volumes == nil {
+		b.Volumes = []string{}
+	}
+	volumesJSON, err := json.Marshal(b.Volumes)
+	if err != nil {
+		return fmt.Errorf("db: encode build volumes: %w", err)
+	}
+	_, err = d.writer.ExecContext(ctx, `INSERT INTO project_build_configs
 		(project_id, build_mode, dockerfile_path, install_cmd, build_cmd, start_cmd,
 		 output_dir, health_path, container_port, memory_bytes, nano_cpus,
-		 memory_limit_mb, cpu_cores, pids_limit, build_memory_limit_mb, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 memory_limit_mb, cpu_cores, pids_limit, build_memory_limit_mb,
+		 volumes_json, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(project_id) DO UPDATE SET
 		 build_mode=excluded.build_mode, dockerfile_path=excluded.dockerfile_path,
 		 install_cmd=excluded.install_cmd, build_cmd=excluded.build_cmd,
@@ -256,10 +277,11 @@ func (d *DB) SaveBuildConfig(ctx context.Context, b BuildConfig) error {
 		 memory_bytes=excluded.memory_bytes, nano_cpus=excluded.nano_cpus,
 		 memory_limit_mb=excluded.memory_limit_mb, cpu_cores=excluded.cpu_cores,
 		 pids_limit=excluded.pids_limit, build_memory_limit_mb=excluded.build_memory_limit_mb,
-		 updated_at=excluded.updated_at`,
+		 volumes_json=excluded.volumes_json, updated_at=excluded.updated_at`,
 		b.ProjectID, b.BuildMode, b.DockerfilePath, b.InstallCmd, b.BuildCmd, b.StartCmd,
 		b.OutputDir, b.HealthPath, b.ContainerPort, b.MemoryBytes, b.NanoCPUs,
-		b.MemoryLimitMB, b.CPUCores, b.PidsLimit, b.BuildMemoryLimitMB, Now())
+		b.MemoryLimitMB, b.CPUCores, b.PidsLimit, b.BuildMemoryLimitMB,
+		string(volumesJSON), Now())
 	if err != nil {
 		return fmt.Errorf("db: save build config: %w", err)
 	}

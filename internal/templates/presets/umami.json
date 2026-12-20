@@ -1,0 +1,21 @@
+{
+  "id": "umami",
+  "name": "Umami",
+  "description": "Privacy-friendly web analytics wired to an optional PostgreSQL add-on with an encrypted generated app secret.",
+  "category": "Analytics",
+  "image": "ghcr.io/umami-software/umami:postgresql-latest",
+  "port": 3000,
+  "health_path": "/api/heartbeat",
+  "memory_limit_mb": 256,
+  "cpu_cores": 0.5,
+  "pids_limit": 128,
+  "volumes": [],
+  "env_defaults": {
+    "APP_SECRET": "{{secret:32}}",
+    "DATABASE_TYPE": "postgresql",
+    "TZ": "UTC"
+  },
+  "required_addons": [
+    "postgres"
+  ]
+}

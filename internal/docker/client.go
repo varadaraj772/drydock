@@ -2,11 +2,14 @@ package docker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -517,6 +520,41 @@ func imgIsDangling(tags, digests []string) bool {
 	return true
 }
 
+// VolumeMount binds a named persistent Docker volume to a container path.
+type VolumeMount struct {
+	Name   string
+	Target string
+}
+
+// ProjectVolumeName derives a stable named-volume name for one container
+// volume path on one project. Reusing the same project and target across
+// deployments keeps application data persistent.
+func ProjectVolumeName(projectID, target string) (string, error) {
+	if !safeName.MatchString(projectID) {
+		return "", fmt.Errorf("docker: invalid project id %q", projectID)
+	}
+	if !validVolumeTarget(target) {
+		return "", fmt.Errorf("docker: invalid volume target %q", target)
+	}
+	sum := sha256.Sum256([]byte(projectID + "\x00" + target))
+	shortID := strings.TrimPrefix(projectID, "prj_")
+	if len(shortID) > 12 {
+		shortID = shortID[:12]
+	}
+	return "drydock_app_" + shortID + "_" + hex.EncodeToString(sum[:6]), nil
+}
+
+func validVolumeTarget(target string) bool {
+	if !strings.HasPrefix(target, "/") || target == "/" || strings.ContainsAny(target, ":\n\r\t ") {
+		return false
+	}
+	return path.Clean(target) == target
+}
+
+// ValidateVolumePath reports whether target is a safe absolute container path
+// for a named persistent volume mount.
+func ValidateVolumePath(target string) bool { return validVolumeTarget(target) }
+
 // ContainerSpec describes one app container. All values are explicit; nothing
 // is inherited from a shell.
 type ContainerSpec struct {
@@ -533,6 +571,7 @@ type ContainerSpec struct {
 	NanoCPUs      int64
 	PidsLimit     int64
 	ExtraNetworks []string
+	Volumes       []VolumeMount
 }
 
 func (s ContainerSpec) port() nat.Port {
@@ -561,6 +600,19 @@ func (s ContainerSpec) validate() error {
 	}
 	if !safeName.MatchString(s.Name) {
 		return fmt.Errorf("docker: invalid container name %q", s.Name)
+	}
+	seenTargets := make(map[string]struct{}, len(s.Volumes))
+	for _, mount := range s.Volumes {
+		if strings.TrimSpace(mount.Name) == "" || !safeName.MatchString(mount.Name) {
+			return fmt.Errorf("docker: invalid volume name %q", mount.Name)
+		}
+		if !validVolumeTarget(mount.Target) {
+			return fmt.Errorf("docker: invalid volume target %q", mount.Target)
+		}
+		if _, exists := seenTargets[mount.Target]; exists {
+			return fmt.Errorf("docker: duplicate volume target %q", mount.Target)
+		}
+		seenTargets[mount.Target] = struct{}{}
 	}
 	return nil
 }
@@ -617,6 +669,12 @@ func containerConfigs(spec ContainerSpec) (*container.Config, *container.HostCon
 	if spec.PidsLimit > 0 {
 		pids := spec.PidsLimit
 		host.Resources.PidsLimit = &pids
+	}
+	if len(spec.Volumes) > 0 {
+		host.Binds = make([]string, 0, len(spec.Volumes))
+		for _, mount := range spec.Volumes {
+			host.Binds = append(host.Binds, mount.Name+":"+mount.Target)
+		}
 	}
 	return cfg, host
 }

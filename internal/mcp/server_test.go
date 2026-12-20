@@ -149,8 +149,8 @@ func TestInitializeAndToolsList(t *testing.T) {
 	}
 	list, _ := responses[1]["result"].(map[string]any)
 	tools, _ := list["tools"].([]any)
-	if len(tools) != 13 {
-		t.Fatalf("tools = %d, want 13", len(tools))
+	if len(tools) != 14 {
+		t.Fatalf("tools = %d, want 14", len(tools))
 	}
 	names := map[string]bool{}
 	for _, item := range tools {
@@ -159,7 +159,7 @@ func TestInitializeAndToolsList(t *testing.T) {
 	}
 	for _, name := range []string{"doctor", "list_projects", "get_project", "get_deployment_logs",
 		"list_services", "domain_check", "trigger_deploy", "deploy_image", "rollback_project", "service_lifecycle",
-		"reload_project", "get_project_metrics", "prune_preview"} {
+		"reload_project", "get_project_metrics", "prune_preview", "list_templates"} {
 		if !names[name] {
 			t.Fatalf("missing tool %s", name)
 		}

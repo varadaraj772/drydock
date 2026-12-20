@@ -70,7 +70,7 @@ are also supported.
    Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.2.3 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.2.4 sudo -E sh scripts/install.sh
    ```
 
 2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
@@ -115,7 +115,7 @@ Caddy :80/:443  <--- TLS, host routes, automatic certificates
    |  Unix admin socket /run/caddy/admin.sock, mode 0660
    v
 drydockd
-   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v8
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v9
    |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
    |-- Docker Engine SDK over /var/run/docker.sock
    |     |-- per-project bridge network drydock_net_<project_id>
@@ -135,10 +135,54 @@ drydockd
    |-- stdio MCP server and Compose importer
 ```
 
-Schema v8 extends the `backup_config` and `backup_runs` tables with encrypted
-off-site S3 settings and upload tracking. Opening an older database applies the
-forward-only migrations automatically. Existing projects, routes, deployments,
-scheduled backups and secrets are preserved.
+Schema v9 adds persistent application volume mounts to
+`project_build_configs`; v8 extended `backup_config` and `backup_runs` with
+encrypted off-site S3 settings and upload tracking. Opening an older database
+applies the forward-only migrations automatically. Existing projects, routes,
+deployments, scheduled backups and secrets are preserved.
+
+## One-click app templates
+
+Drydock embeds five curated single-node presets in the binary:
+
+| Template | Image | Port | Persistent path | Add-on |
+| --- | --- | ---: | --- | --- |
+| `uptime-kuma` | `louislam/uptime-kuma:1` | `3001` | `/app/data` | none |
+| `pocketbase` | `ghcr.io/muchobien/pocketbase:latest` | `8090` | `/pb_data` | none |
+| `umami` | `ghcr.io/umami-software/umami:postgresql-latest` | `3000` | none | `postgres` |
+| `vaultwarden` | `vaultwarden/server:latest` | `80` | `/data` | none |
+| `n8n` | `docker.n8n.io/n8nio/n8n:latest` | `5678` | `/home/node/.n8n` | none |
+
+Each JSON template defines its image, port, health path, memory, CPU, PID caps,
+persistent container paths, environment defaults and required add-ons. Values
+such as `{{secret:32}}` are generated with `crypto/rand` on deploy, encrypted
+at rest and included in the redaction index. Deploying a template creates the
+project, route, encrypted environment variables and any required database
+add-on link, then triggers the standard image deployment pipeline. Existing
+compatible add-ons are reused.
+
+```sh
+drydock template list
+drydock template show vaultwarden
+drydock template deploy n8n --name workflows --domain n8n.example.com
+drydock template deploy umami --name analytics --dry-run
+```
+
+`--dry-run` prints the preview and makes no database, Docker or Caddy changes.
+An omitted domain defaults to `<slug>.localhost`.
+
+API and MCP equivalents:
+
+```http
+GET /api/templates
+GET /api/templates/{id}
+POST /api/templates/{id}/deploy
+```
+
+The daemon exposes the embedded preset list through MCP tool `list_templates`.
+The dashboard Templates view shows resource caps, volumes, add-ons and secret
+placeholders, accepts a project name and optional domain, and deploys through
+the same API.
 
 Release flow:
 
@@ -495,6 +539,7 @@ Tools:
 - `get_project_metrics`
 - `service_lifecycle`
 - `prune_preview` (read-only dry run; never deletes images or cache)
+- `list_templates` (read-only embedded app template registry)
 
 Every response passes through the secret redactor. The server never returns
 environment values, passwords, S3 keys or webhook URLs.
@@ -538,6 +583,9 @@ drydock prune [--dry-run]          Prune dangling images and optional build cach
 drydock reload PROJECT             Reload config and secrets on the active local image
 drydock rollback PROJECT           Redeploy the last healthy image
 drydock deploy-image PROJECT       Deploy a prebuilt OCI image
+drydock template list [--json]     List embedded one-click app templates
+drydock template show ID           Show one embedded template schema
+drydock template deploy ID --name NAME [--domain HOST] [--dry-run]
 drydock domain check DOMAIN        Check DNS, ports, Caddy and TLS
 drydock import COMPOSE_FILE        Preview or apply a Compose file
 drydock mcp                        Serve MCP tools over stdio
@@ -557,6 +605,8 @@ drydock doctor --json
 drydock reload my-app
 drydock rollback my-app
 drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
+drydock template deploy umami --name analytics --domain stats.example.com
+drydock template deploy umami --name analytics --dry-run
 drydock domain check app.example.com --json
 drydock import compose.yml --apply
 drydock backup --out /var/lib/drydock/drydock-backup.db
@@ -605,6 +655,9 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 | `GET` | `/api/domains/check` | DNS, port, Caddy and TLS pre-flight |
 | `POST` | `/api/compose/preview` | parse a Compose file |
 | `POST` | `/api/compose/apply` | import a Compose file |
+| `GET` | `/api/templates` | list embedded app templates |
+| `GET` | `/api/templates/{id}` | inspect one embedded template |
+| `POST` | `/api/templates/{id}/deploy` | deploy an embedded template with encrypted defaults |
 | `POST` | `/webhooks/github` | GitHub push and workflow webhooks |
 | `POST` | `/api/webhooks/build` | remote CI image notification |
 

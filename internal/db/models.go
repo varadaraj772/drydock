@@ -184,6 +184,7 @@ type BuildConfig struct {
 	CPUCores           float64
 	PidsLimit          int64
 	BuildMemoryLimitMB int64
+	Volumes            []string
 	UpdatedAt          time.Time
 }
 

@@ -22,25 +22,30 @@ func userDTO(u *db.User) userDTOType {
 }
 
 type buildDTO struct {
-	Mode               string  `json:"mode"`
-	DockerfilePath     string  `json:"dockerfile_path"`
-	InstallCmd         string  `json:"install_cmd"`
-	BuildCmd           string  `json:"build_cmd"`
-	StartCmd           string  `json:"start_cmd"`
-	OutputDir          string  `json:"output_dir"`
-	HealthPath         string  `json:"health_path"`
-	ContainerPort      int     `json:"container_port"`
-	MemoryBytes        int64   `json:"memory_bytes"`
-	NanoCPUs           int64   `json:"nano_cpus"`
-	MemoryLimitMB      int64   `json:"memory_limit_mb"`
-	CPUCores           float64 `json:"cpu_cores"`
-	PidsLimit          int64   `json:"pids_limit"`
-	BuildMemoryLimitMB int64   `json:"build_memory_limit_mb"`
+	Mode               string   `json:"mode"`
+	DockerfilePath     string   `json:"dockerfile_path"`
+	InstallCmd         string   `json:"install_cmd"`
+	BuildCmd           string   `json:"build_cmd"`
+	StartCmd           string   `json:"start_cmd"`
+	OutputDir          string   `json:"output_dir"`
+	HealthPath         string   `json:"health_path"`
+	ContainerPort      int      `json:"container_port"`
+	MemoryBytes        int64    `json:"memory_bytes"`
+	NanoCPUs           int64    `json:"nano_cpus"`
+	MemoryLimitMB      int64    `json:"memory_limit_mb"`
+	CPUCores           float64  `json:"cpu_cores"`
+	PidsLimit          int64    `json:"pids_limit"`
+	BuildMemoryLimitMB int64    `json:"build_memory_limit_mb"`
+	Volumes            []string `json:"volumes"`
 }
 
 func buildDTOFrom(b *db.BuildConfig) buildDTO {
 	if b == nil {
-		return buildDTO{}
+		return buildDTO{Volumes: []string{}}
+	}
+	volumes := append([]string{}, b.Volumes...)
+	if volumes == nil {
+		volumes = []string{}
 	}
 	return buildDTO{
 		Mode: b.BuildMode, DockerfilePath: b.DockerfilePath, InstallCmd: b.InstallCmd,
@@ -48,7 +53,7 @@ func buildDTOFrom(b *db.BuildConfig) buildDTO {
 		HealthPath: b.HealthPath, ContainerPort: b.ContainerPort,
 		MemoryBytes: b.MemoryBytes, NanoCPUs: b.NanoCPUs,
 		MemoryLimitMB: b.MemoryLimitMB, CPUCores: b.CPUCores, PidsLimit: b.PidsLimit,
-		BuildMemoryLimitMB: b.BuildMemoryLimitMB,
+		BuildMemoryLimitMB: b.BuildMemoryLimitMB, Volumes: volumes,
 	}
 }
 

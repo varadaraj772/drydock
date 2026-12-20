@@ -1,0 +1,22 @@
+{
+  "id": "vaultwarden",
+  "name": "Vaultwarden",
+  "description": "Lightweight Bitwarden-compatible password manager with persistent data, WebSocket support and a generated admin token.",
+  "category": "Security",
+  "image": "vaultwarden/server:latest",
+  "port": 80,
+  "health_path": "/alive",
+  "memory_limit_mb": 256,
+  "cpu_cores": 0.5,
+  "pids_limit": 128,
+  "volumes": [
+    "/data"
+  ],
+  "env_defaults": {
+    "ADMIN_TOKEN": "{{secret:32}}",
+    "SIGNUPS_ALLOWED": "false",
+    "TZ": "UTC",
+    "WEBSOCKET_ENABLED": "true"
+  },
+  "required_addons": []
+}

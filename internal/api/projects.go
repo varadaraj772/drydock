@@ -70,20 +70,21 @@ type projectUpsertRequest struct {
 	ImageRef       string  `json:"image_ref"`
 	RegistryID     string  `json:"registry_id"`
 
-	BuildMode          string  `json:"build_mode"`
-	DockerfilePath     string  `json:"dockerfile_path"`
-	InstallCmd         string  `json:"install_cmd"`
-	BuildCmd           string  `json:"build_cmd"`
-	StartCmd           string  `json:"start_cmd"`
-	OutputDir          string  `json:"output_dir"`
-	HealthPath         string  `json:"health_path"`
-	ContainerPort      int     `json:"container_port"`
-	MemoryBytes        int64   `json:"memory_bytes"`
-	NanoCPUs           int64   `json:"nano_cpus"`
-	MemoryLimitMB      int64   `json:"memory_limit_mb"`
-	CPUCores           float64 `json:"cpu_cores"`
-	PidsLimit          int64   `json:"pids_limit"`
-	BuildMemoryLimitMB int64   `json:"build_memory_limit_mb"`
+	BuildMode          string   `json:"build_mode"`
+	DockerfilePath     string   `json:"dockerfile_path"`
+	InstallCmd         string   `json:"install_cmd"`
+	BuildCmd           string   `json:"build_cmd"`
+	StartCmd           string   `json:"start_cmd"`
+	OutputDir          string   `json:"output_dir"`
+	HealthPath         string   `json:"health_path"`
+	ContainerPort      int      `json:"container_port"`
+	MemoryBytes        int64    `json:"memory_bytes"`
+	NanoCPUs           int64    `json:"nano_cpus"`
+	MemoryLimitMB      int64    `json:"memory_limit_mb"`
+	CPUCores           float64  `json:"cpu_cores"`
+	PidsLimit          int64    `json:"pids_limit"`
+	BuildMemoryLimitMB int64    `json:"build_memory_limit_mb"`
+	Volumes            []string `json:"volumes"`
 }
 
 func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
@@ -246,6 +247,19 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 	if req.BuildMemoryLimitMB < 0 {
 		return nil, errors.New("build_memory_limit_mb cannot be negative")
 	}
+	volumes := make([]string, 0, len(req.Volumes))
+	seenVolumes := make(map[string]struct{}, len(req.Volumes))
+	for _, raw := range req.Volumes {
+		target := strings.TrimSpace(raw)
+		if !docker.ValidateVolumePath(target) {
+			return nil, fmt.Errorf("invalid volume path %q: use an absolute clean container path", raw)
+		}
+		if _, exists := seenVolumes[target]; exists {
+			return nil, fmt.Errorf("duplicate volume path %q", target)
+		}
+		seenVolumes[target] = struct{}{}
+		volumes = append(volumes, target)
+	}
 	path := req.HealthPath
 	if !strings.HasPrefix(path, "/") && path != "tcp" {
 		if !strings.HasPrefix(path, "tcp://") && !strings.HasPrefix(path, "http") {
@@ -258,7 +272,7 @@ func buildFromRequest(req projectUpsertRequest, projectID string) (*db.BuildConf
 		OutputDir: req.OutputDir, HealthPath: path, ContainerPort: req.ContainerPort,
 		MemoryBytes: req.MemoryBytes, NanoCPUs: req.NanoCPUs,
 		MemoryLimitMB: req.MemoryLimitMB, CPUCores: req.CPUCores, PidsLimit: req.PidsLimit,
-		BuildMemoryLimitMB: req.BuildMemoryLimitMB,
+		BuildMemoryLimitMB: req.BuildMemoryLimitMB, Volumes: volumes,
 	}, nil
 }
 
@@ -366,6 +380,11 @@ func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
 	if webhookChanged {
 		if err := s.secrets.Refresh(r.Context()); err != nil {
 			s.log.Warn("refresh redaction after webhook secret failed", "err", err)
+		}
+	}
+	if req.Volumes == nil {
+		if existing, err := s.db.GetBuildConfig(r.Context(), project.ID); err == nil {
+			req.Volumes = append([]string(nil), existing.Volumes...)
 		}
 	}
 	build, err := buildFromRequest(req, project.ID)

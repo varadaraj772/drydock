@@ -470,7 +470,7 @@ func (p *Pipeline) runDeployLockedWithOptions(projectID, deploymentID string, co
 	ctx, cancel := context.WithTimeout(p.root, 45*time.Minute)
 	defer cancel()
 
-	project, _, err := p.projectConfig(ctx, projectID)
+	project, cfg, err := p.projectConfig(ctx, projectID)
 	if err != nil {
 		p.failBuild(deploymentID, err)
 		return
@@ -513,6 +513,7 @@ func (p *Pipeline) runDeployLockedWithOptions(projectID, deploymentID string, co
 		Env:           env,
 		RegistryAuth:  p.registryAuth(ctx, project),
 		ExtraNetworks: extraNetworks,
+		Volumes:       append([]string(nil), cfg.Volumes...),
 		ConfigOnly:    configOnly,
 		ImageID:       imageID,
 	})

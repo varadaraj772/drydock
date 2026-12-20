@@ -1,0 +1,24 @@
+{
+  "id": "n8n",
+  "name": "n8n",
+  "description": "Workflow automation service with a persistent data volume, explicit memory cap and an encrypted generated encryption key.",
+  "category": "Automation",
+  "image": "docker.n8n.io/n8nio/n8n:latest",
+  "port": 5678,
+  "health_path": "/healthz",
+  "memory_limit_mb": 512,
+  "cpu_cores": 1.0,
+  "pids_limit": 256,
+  "volumes": [
+    "/home/node/.n8n"
+  ],
+  "env_defaults": {
+    "GENERIC_TIMEZONE": "UTC",
+    "N8N_ENCRYPTION_KEY": "{{secret:32}}",
+    "N8N_HOST": "localhost",
+    "N8N_PORT": "5678",
+    "TZ": "UTC",
+    "WEBHOOK_URL": "http://localhost:5678/"
+  },
+  "required_addons": []
+}

@@ -135,6 +135,7 @@ type Request struct {
 	HealthMode    HealthMode
 	HealthPath    string
 	ExtraNetworks []string
+	Volumes       []string
 
 	// ConfigOnly reuses an existing local image ID instead of pulling or
 	// building. The deployment still runs the normal readiness, proxy swap,
@@ -301,6 +302,34 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 	if err != nil {
 		return e.fail(ctx, dep, "network", err)
 	}
+	var volumeMounts []docker.VolumeMount
+	if len(req.Volumes) > 0 {
+		ensurer, ok := e.Runtime.(interface {
+			EnsureVolume(ctx context.Context, name string, labels map[string]string) error
+		})
+		if !ok {
+			return e.fail(ctx, dep, "volume", errors.New("runtime does not support persistent volumes"))
+		}
+		seen := make(map[string]struct{}, len(req.Volumes))
+		for _, target := range req.Volumes {
+			if _, exists := seen[target]; exists {
+				continue
+			}
+			seen[target] = struct{}{}
+			name, err := docker.ProjectVolumeName(project.ID, target)
+			if err != nil {
+				return e.fail(ctx, dep, "volume", err)
+			}
+			if err := ensurer.EnsureVolume(ctx, name, map[string]string{
+				docker.LabelManagedBy: docker.ManagedByValue,
+				docker.LabelProject:   project.ID,
+				"drydock.target":      target,
+			}); err != nil {
+				return e.fail(ctx, dep, "volume", err)
+			}
+			volumeMounts = append(volumeMounts, docker.VolumeMount{Name: name, Target: target})
+		}
+	}
 	containerName, err := docker.ContainerName(project.ID, dep.ID)
 	if err != nil {
 		return e.fail(ctx, dep, "container name", err)
@@ -329,6 +358,7 @@ func (e *Engine) Deploy(ctx context.Context, req Request) (*db.Deployment, error
 		NanoCPUs:      cpus,
 		PidsLimit:     build.PidsLimit,
 		ExtraNetworks: req.ExtraNetworks,
+		Volumes:       volumeMounts,
 	})
 	if err != nil {
 		return e.fail(ctx, dep, "start candidate", err)

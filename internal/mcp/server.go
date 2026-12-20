@@ -24,6 +24,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/prune"
 	"github.com/varadaraj772/drydock/internal/secrets"
+	"github.com/varadaraj772/drydock/internal/templates"
 )
 
 // ProtocolVersion is the MCP revision implemented here.
@@ -206,6 +207,8 @@ func (s *Server) callTool(ctx context.Context, raw json.RawMessage) (callResult,
 		value, err = s.serviceLifecycle(ctx, args)
 	case "prune_preview":
 		value, err = s.prunePreview(ctx, args)
+	case "list_templates":
+		value, err = s.listTemplates()
 	default:
 		return callResult{}, fmt.Errorf("unknown tool %q", params.Name)
 	}
@@ -606,6 +609,14 @@ func (s *Server) prunePreview(ctx context.Context, raw json.RawMessage) (any, er
 	return report, nil
 }
 
+func (s *Server) listTemplates() (any, error) {
+	list, err := templates.All()
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"templates": list}, nil
+}
+
 func (s *Server) doctor(ctx context.Context) (any, error) {
 	report := diag.Run(ctx, diag.Options{
 		Config: s.deps.Config, Docker: s.deps.Docker, Caddy: s.deps.Caddy,
@@ -676,5 +687,6 @@ func tools() []tool {
 		{Name: "prune_preview", Description: "Read-only dry-run report of reclaimable dangling images and optional unused build cache. Never deletes anything.", InputSchema: object(map[string]any{
 			"include_build_cache": map[string]any{"type": "boolean", "description": "Include unused BuildKit cache in the reclaimable estimate."},
 		})},
+		{Name: "list_templates", Description: "List the embedded one-click application templates with images, ports, resource caps, volumes, env defaults and required add-ons. Read-only.", InputSchema: object(map[string]any{})},
 	}
 }

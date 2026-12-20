@@ -308,6 +308,10 @@ var migrations = [][]string{
 		`ALTER TABLE backup_runs ADD COLUMN upload_error TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE backup_runs ADD COLUMN remote_key TEXT NOT NULL DEFAULT ''`,
 	},
+	// 9: persistent container volume mounts for one-click app templates
+	{
+		`ALTER TABLE project_build_configs ADD COLUMN volumes_json TEXT NOT NULL DEFAULT '[]'`,
+	},
 }
 
 func migrate(ctx context.Context, conn *sql.DB) error {

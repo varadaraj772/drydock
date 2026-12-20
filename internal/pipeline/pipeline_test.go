@@ -208,6 +208,32 @@ func TestBuildAndDeployInjectsLinkedServiceEnv(t *testing.T) {
 	p.Wait()
 }
 
+func TestDeployImagePassesPersistentVolumes(t *testing.T) {
+	d, project, _ := fixture(t, db.BuildModeRemote)
+	cfg, err := d.GetBuildConfig(context.Background(), project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Volumes = []string{"/data", "/config"}
+	if err := d.SaveBuildConfig(context.Background(), *cfg); err != nil {
+		t.Fatal(err)
+	}
+	dep := &fakeDeployer{ch: make(chan deploy.Request, 1)}
+	p := newPipeline(d, &fakeBuilder{}, dep, db.BuildModeRemote)
+	defer p.Wait()
+	if _, err := p.DeployImage(context.Background(), project.ID, "app:1", ""); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case req := <-dep.ch:
+		if len(req.Volumes) != 2 || req.Volumes[0] != "/data" || req.Volumes[1] != "/config" {
+			t.Fatalf("deploy volumes = %v", req.Volumes)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("deploy not called")
+	}
+}
+
 func TestRollbackProjectUsesPreviousHealthyImage(t *testing.T) {
 	d, project, old := fixture(t, db.BuildModeRemote)
 	dep := &fakeDeployer{}

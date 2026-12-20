@@ -33,6 +33,7 @@ import (
 	"github.com/varadaraj772/drydock/internal/pipeline"
 	"github.com/varadaraj772/drydock/internal/registry"
 	"github.com/varadaraj772/drydock/internal/secrets"
+	"github.com/varadaraj772/drydock/internal/templates"
 )
 
 const setupTokenSetting = "setup_token_hash"
@@ -49,6 +50,7 @@ type Options struct {
 	Notifier   *notify.Manager
 	Backups    *backup.Manager
 	GC         *gc.Collector
+	Templates  *templates.Service
 	Version    string
 	Logger     *slog.Logger
 
@@ -66,19 +68,20 @@ type Options struct {
 
 // Server is the HTTP API.
 type Server struct {
-	db         *db.DB
-	secrets    *secrets.Manager
-	caddy      *caddy.Client
-	docker     *docker.Client
-	pipeline   *pipeline.Pipeline
-	services   *addons.Manager
-	registries *registry.Manager
-	notifier   *notify.Manager
-	backups    *backup.Manager
-	gc         *gc.Collector
-	version    string
-	log        *slog.Logger
-	opts       Options
+	db          *db.DB
+	secrets     *secrets.Manager
+	caddy       *caddy.Client
+	docker      *docker.Client
+	pipeline    *pipeline.Pipeline
+	services    *addons.Manager
+	registries  *registry.Manager
+	notifier    *notify.Manager
+	backups     *backup.Manager
+	gc          *gc.Collector
+	templateSvc *templates.Service
+	version     string
+	log         *slog.Logger
+	opts        Options
 
 	sessions *auth.Sessions
 	limiter  *auth.RateLimiter
@@ -133,6 +136,19 @@ func New(opts Options) (*Server, error) {
 	}
 	if err := s.prepareSetup(context.Background()); err != nil {
 		return nil, err
+	}
+	s.templateSvc = opts.Templates
+	if s.templateSvc == nil {
+		templateOpts := templates.Options{
+			DB: s.db, Secrets: s.secrets, Logger: s.log,
+		}
+		if s.services != nil {
+			templateOpts.Services = s.services
+		}
+		if s.pipeline != nil {
+			templateOpts.Deployer = s.pipeline
+		}
+		s.templateSvc = templates.NewService(templateOpts)
 	}
 	return s, nil
 }
@@ -223,6 +239,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/domains/check", s.admin(s.handleDomainCheck))
 	mux.Handle("POST /api/compose/preview", s.admin(s.handleComposePreview))
 	mux.Handle("POST /api/compose/apply", s.admin(s.handleComposeApply))
+	mux.Handle("GET /api/templates", s.protect(s.handleListTemplates))
+	mux.Handle("GET /api/templates/{id}", s.protect(s.handleGetTemplate))
+	mux.Handle("POST /api/templates/{id}/deploy", s.protect(s.handleDeployTemplate))
 
 	mux.Handle("GET /api/github/status", s.protect(s.handleGitHubStatus))
 	mux.Handle("GET /api/github/manifest", s.admin(s.handleGitHubManifest))

@@ -21,6 +21,41 @@ import (
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
+func TestListTemplatesMCPTool(t *testing.T) {
+	server, _, _ := newServer(t)
+	text, isError := callTool(t, server, "list_templates", map[string]any{})
+	if isError {
+		t.Fatalf("list_templates failed: %s", text)
+	}
+	var result struct {
+		Templates []struct {
+			ID             string   `json:"id"`
+			Image          string   `json:"image"`
+			Port           int      `json:"port"`
+			Volumes        []string `json:"volumes"`
+			RequiredAddons []string `json:"required_addons"`
+		} `json:"templates"`
+	}
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("decode list_templates: %v: %s", err, text)
+	}
+	if len(result.Templates) != 5 {
+		t.Fatalf("templates = %+v, want 5", result.Templates)
+	}
+	ids := map[string]bool{}
+	for _, template := range result.Templates {
+		ids[template.ID] = true
+		if template.Image == "" || template.Port <= 0 {
+			t.Fatalf("incomplete template = %+v", template)
+		}
+	}
+	for _, id := range []string{"uptime-kuma", "pocketbase", "umami", "vaultwarden", "n8n"} {
+		if !ids[id] {
+			t.Fatalf("missing template %s in %s", id, text)
+		}
+	}
+}
+
 func TestPrunePreviewIsReadOnlyDryRun(t *testing.T) {
 	var mu sync.Mutex
 	var nonGet []string

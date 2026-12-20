@@ -1,0 +1,19 @@
+{
+  "id": "pocketbase",
+  "name": "PocketBase",
+  "description": "Lightweight single-binary backend with SQLite persistence, auth, realtime APIs and an admin dashboard.",
+  "category": "Backend",
+  "image": "ghcr.io/muchobien/pocketbase:latest",
+  "port": 8090,
+  "health_path": "/api/health",
+  "memory_limit_mb": 128,
+  "cpu_cores": 0.5,
+  "pids_limit": 128,
+  "volumes": [
+    "/pb_data"
+  ],
+  "env_defaults": {
+    "TZ": "UTC"
+  },
+  "required_addons": []
+}

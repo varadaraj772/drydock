@@ -52,6 +52,7 @@ Commands:
   reload     Reload config and secrets on the active local image
   rollback   Redeploy the last healthy image without rebuilding
   deploy-image  Deploy a prebuilt OCI image to a project
+  template   List, inspect or deploy embedded one-click app templates
   domain     Check DNS, ports, Caddy and TLS for a domain
   import     Preview or apply a Docker Compose file
   mcp        Serve Model Context Protocol tools over stdio
@@ -71,6 +72,11 @@ Backup commands:
   drydock backup prune --keep N          Keep the newest N timestamped backup sets
   drydock backup test-s3                 Test the configured S3 bucket connection
   drydock backup pull KEY|latest [--out PATH]  Download a remote backup object
+
+Template commands:
+  drydock template list [--json]
+  drydock template show <id> [--json]
+  drydock template deploy <id> --name <project> [--domain <domain>] [--dry-run]
 
 Prune flags:
   --dry-run             Report reclaimable Docker space without deleting anything
@@ -123,6 +129,8 @@ func run(args []string) error {
 		return rollbackCmd(cfg, rest)
 	case "deploy-image":
 		return deployImageCmd(cfg, rest)
+	case "template":
+		return templateCmd(cfg, rest)
 	case "domain":
 		return domainCmd(cfg, rest)
 	case "import":

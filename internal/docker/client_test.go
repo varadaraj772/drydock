@@ -178,3 +178,53 @@ func TestDialAddress(t *testing.T) {
 		t.Fatalf("dial = %q", got)
 	}
 }
+
+func TestProjectVolumeNameAndContainerBinds(t *testing.T) {
+	name, err := ProjectVolumeName("prj_abc123", "/app/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := ProjectVolumeName("prj_abc123", "/app/data")
+	if err != nil || again != name {
+		t.Fatalf("volume name not deterministic: %q vs %q err=%v", name, again, err)
+	}
+	if !safeName.MatchString(name) {
+		t.Fatalf("volume name %q is not Docker safe", name)
+	}
+	otherTarget, _ := ProjectVolumeName("prj_abc123", "/app/config")
+	otherProject, _ := ProjectVolumeName("prj_other", "/app/data")
+	if otherTarget == name || otherProject == name {
+		t.Fatalf("volume names collided: %q %q %q", name, otherTarget, otherProject)
+	}
+	for _, bad := range []string{"", "relative", "/", "/a/../b", "/has space", "/with:colon"} {
+		if ValidateVolumePath(bad) {
+			t.Fatalf("unsafe volume path %q accepted", bad)
+		}
+		if _, err := ProjectVolumeName("prj_abc123", bad); err == nil {
+			t.Fatalf("unsafe volume target %q accepted", bad)
+		}
+	}
+
+	spec := testSpec()
+	spec.Volumes = []VolumeMount{{Name: name, Target: "/app/data"}}
+	if err := spec.validate(); err != nil {
+		t.Fatalf("valid volume mount rejected: %v", err)
+	}
+	_, host := containerConfigs(spec)
+	if len(host.Binds) != 1 || host.Binds[0] != name+":/app/data" {
+		t.Fatalf("container binds = %v, want %s:/app/data", host.Binds, name)
+	}
+	duplicate := testSpec()
+	duplicate.Volumes = []VolumeMount{
+		{Name: name, Target: "/app/data"},
+		{Name: name + "_2", Target: "/app/data"},
+	}
+	if err := duplicate.validate(); err == nil {
+		t.Fatal("duplicate volume target accepted")
+	}
+	badMount := testSpec()
+	badMount.Volumes = []VolumeMount{{Name: "../escape", Target: "/app/data"}}
+	if err := badMount.validate(); err == nil {
+		t.Fatal("unsafe volume name accepted")
+	}
+}

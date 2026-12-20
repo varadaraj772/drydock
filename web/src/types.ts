@@ -28,6 +28,7 @@ export interface BuildConfig {
   cpu_cores: number;
   pids_limit: number;
   build_memory_limit_mb: number;
+  volumes: string[];
 }
 
 export interface RouteInfo {
@@ -243,6 +244,36 @@ export interface PruneReport {
   build_cache_reclaimable_bytes: number;
   build_cache_reclaimed_bytes: number;
   errors?: string[] | null;
+}
+
+export interface AppTemplate {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  image: string;
+  port: number;
+  health_path: string;
+  memory_limit_mb: number;
+  cpu_cores: number;
+  pids_limit: number;
+  volumes: string[];
+  env_defaults: Record<string, string>;
+  required_addons: string[];
+}
+
+export interface TemplateDeployResponse {
+  project: Project;
+  deployment?: Deployment;
+  addons?: {
+    engine: string;
+    name: string;
+    service_id: string;
+    created: boolean;
+    reused: boolean;
+  }[] | null;
+  env_keys?: string[] | null;
+  generated_secrets?: string[] | null;
 }
 
 export interface S3TestResult {

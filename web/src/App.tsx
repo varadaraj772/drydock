@@ -13,6 +13,7 @@ import { ImportPage } from "./pages/ImportPage";
 import { GitHubPage } from "./pages/GitHubPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SystemPage } from "./pages/SystemPage";
+import { TemplatesPage } from "./pages/TemplatesPage";
 
 function BootScreen() {
   return (
@@ -125,6 +126,7 @@ export default function App() {
           <Route path="/" element={<Navigate to="/projects" replace />} />
           <Route path="/projects" element={<ProjectsPage />} />
           <Route path="/projects/:id" element={<ProjectPage />} />
+          <Route path="/templates" element={<TemplatesPage />} />
           <Route path="/services" element={<ServicesPage />} />
           <Route path="/import" element={<ImportPage />} />
           <Route path="/github" element={<GitHubPage />} />

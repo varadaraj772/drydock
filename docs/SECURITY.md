@@ -182,9 +182,12 @@ unless `--delete-volume` or `--force` is supplied.
   mode `0700`, snapshot files with mode `0600`, and retention only prunes
   timestamped Drydock backup files.
 - Backup metadata, retention settings, encrypted S3 credentials and upload
-  status live in SQLite tables `backup_config` and `backup_runs` (schema v8).
+  status live in SQLite tables `backup_config` and `backup_runs` (schema v9).
   S3 access and secret keys are sealed with the master key and included in the
   redaction index.
+- One-click templates store generated secrets as encrypted project environment
+  variables. Template containers mount only deterministic named volumes derived
+  from project ID and declared container path.
 - `drydock prune` removes only dangling images and optional unused build cache.
   Active deployment images, rollback checkpoints, add-on images and container
   images are protected, and persistent named volumes are never removed.
