@@ -27,6 +27,9 @@ func TestInstallerCaddyConfigUsesExplicitSocketPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := string(data)
+	if !strings.Contains(script, "autosave=/var/lib/caddy/.config/caddy/autosave.json") {
+		t.Fatal("installer must migrate the Caddy autosave in /var/lib/caddy/.config/caddy")
+	}
 	configJSON := extractShellHeredoc(t, script, "cat > /etc/caddy/caddy.json <<'JSON'\n", "JSON")
 	var config struct {
 		Admin struct {

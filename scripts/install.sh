@@ -248,7 +248,7 @@ ensure_caddy_socket_permissions_config() {
 
 configure_caddy() {
   log "configuring Caddy"
-  autosave=/var/lib/caddy/.local/share/caddy/autosave.json
+  autosave=/var/lib/caddy/.config/caddy/autosave.json
   if [ -f "$autosave" ]; then
     if ! grep -q 'unix//run/caddy/admin.sock' "$autosave"; then
       rm -f "$autosave"
