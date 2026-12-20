@@ -248,6 +248,9 @@ ensure_caddy_socket_permissions_config() {
 
 configure_caddy() {
   log "configuring Caddy"
+  # Caddy writes autosave.json under the XDG config directory. Older v0.3.0
+  # installers referenced the legacy /var/lib/caddy/.local/share/caddy/autosave.json
+  # path; migrate the real file so explicit |0660 survives config reloads.
   autosave=/var/lib/caddy/.config/caddy/autosave.json
   if [ -f "$autosave" ]; then
     if ! grep -q 'unix//run/caddy/admin.sock' "$autosave"; then

@@ -17,7 +17,10 @@ It performs these steps:
 - verifies every download against a SHA-256 checksum
 - configures Caddy with a Unix socket Admin API and `--resume`, including
   explicit `|0660` listener permissions so mode survives Caddy config reloads
-  and upgrades migrate existing config/autosave files
+  and upgrades migrate `/etc/caddy/caddy.json` plus the real Caddy autosave at
+  `/var/lib/caddy/.config/caddy/autosave.json`; older installers referenced the
+  legacy `/var/lib/caddy/.local/share/caddy/autosave.json` path, which Caddy
+  does not use
 - enforces `drydock` group ownership and mode `0660` on
   `/run/caddy/admin.sock`
 - configures `caddy.service` and `drydockd.service`
