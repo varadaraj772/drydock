@@ -53,6 +53,24 @@ func (d *DB) GetUserByEmail(ctx context.Context, email string) (*User, error) {
 	return scanUser(row)
 }
 
+// ListUsers returns dashboard accounts ordered by creation time.
+func (d *DB) ListUsers(ctx context.Context) ([]User, error) {
+	rows, err := d.reader.QueryContext(ctx, `SELECT `+userColumns+` FROM users ORDER BY created_at`)
+	if err != nil {
+		return nil, fmt.Errorf("db: list users: %w", err)
+	}
+	defer rows.Close()
+	var out []User
+	for rows.Next() {
+		user, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *user)
+	}
+	return out, rows.Err()
+}
+
 // CountUsers returns the number of dashboard accounts.
 func (d *DB) CountUsers(ctx context.Context) (int, error) {
 	var n int

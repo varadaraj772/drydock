@@ -1,23 +1,25 @@
 package api
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
+	"github.com/varadaraj772/drydock/internal/db"
+	"github.com/varadaraj772/drydock/internal/docker"
+	"github.com/varadaraj772/drydock/internal/node"
 	"github.com/varadaraj772/drydock/internal/prune"
 	"github.com/varadaraj772/drydock/internal/state"
 )
 
 type pruneRequest struct {
-	DryRun            bool `json:"dry_run"`
-	IncludeBuildCache bool `json:"include_build_cache"`
+	DryRun            bool   `json:"dry_run"`
+	IncludeBuildCache bool   `json:"include_build_cache"`
+	Server            string `json:"server"`
 }
 
 func (s *Server) handleSystemPrune(w http.ResponseWriter, r *http.Request) {
-	if s.docker == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Docker client is not configured"})
-		return
-	}
 	var req pruneRequest
 	if r.ContentLength != 0 {
 		if err := decodeJSON(r, &req); err != nil {
@@ -25,15 +27,81 @@ func (s *Server) handleSystemPrune(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	report, err := prune.Run(r.Context(), s.db, prune.NewDockerRuntime(s.docker), prune.Options{
+	runtime, serverID, cleanup, err := s.pruneRuntime(r, strings.TrimSpace(req.Server))
+	if err != nil {
+		status := http.StatusInternalServerError
+		if errors.Is(err, db.ErrNotFound) {
+			status = http.StatusNotFound
+		} else if errors.Is(err, node.ErrUnavailable) {
+			status = http.StatusServiceUnavailable
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	report, err := prune.Run(r.Context(), s.db, runtime, prune.Options{
 		DryRun: req.DryRun, IncludeBuildCache: req.IncludeBuildCache,
-		ServerID: "local", Logger: s.log,
+		ServerID: serverID, Logger: s.log,
 	})
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "report": report})
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) pruneRuntime(r *http.Request, target string) (prune.Runtime, string, func(), error) {
+	if target == "" || target == db.ServerModeLocal {
+		if s.docker == nil {
+			return nil, "", nil, errors.New("Docker client is not configured")
+		}
+		return prune.NewDockerRuntime(s.docker), db.ServerModeLocal, nil, nil
+	}
+	ctx := r.Context()
+	server, err := s.db.GetServer(ctx, target)
+	if errors.Is(err, db.ErrNotFound) {
+		server, err = s.db.GetServerByName(ctx, target)
+	}
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, "", nil, fmt.Errorf("%w: server %s", db.ErrNotFound, target)
+		}
+		return nil, "", nil, err
+	}
+	if server.Mode == db.ServerModeLocal {
+		if s.docker == nil {
+			return nil, "", nil, errors.New("Docker client is not configured")
+		}
+		return prune.NewDockerRuntime(s.docker), db.ServerModeLocal, nil, nil
+	}
+	if s.nodes == nil {
+		return nil, "", nil, fmt.Errorf("%w: node manager is not configured", node.ErrUnavailable)
+	}
+	var client node.NodeClient
+	if server.Mode == db.ServerModeAgent {
+		registered, ok := s.nodes.Lookup(server.ID)
+		if !ok || registered == nil {
+			return nil, "", nil, fmt.Errorf("%w: agent node %s is offline", node.ErrUnavailable, server.Name)
+		}
+		client = registered
+	} else {
+		client, err = s.nodes.Get(ctx, server.ID)
+		if err != nil {
+			return nil, "", nil, err
+		}
+	}
+	dockerHTTP := client.DockerHTTPClient()
+	if dockerHTTP == nil {
+		return nil, "", nil, fmt.Errorf("%w: node %s has no Docker client", node.ErrUnavailable, server.Name)
+	}
+	dockerClient, err := docker.NewFromHTTPClient(dockerHTTP)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	cleanup := func() { _ = dockerClient.Close() }
+	return prune.NewDockerRuntime(dockerClient), server.ID, cleanup, nil
 }
 
 type gcRequest struct {

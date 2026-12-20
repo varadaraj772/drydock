@@ -137,7 +137,7 @@ func TestSampleUsesNodeResolverForRemoteProject(t *testing.T) {
 	}}
 	manager := metrics.New(d, nil, nil)
 	manager.Nodes = resolver
-	manager.Now = func() time.Time { return time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) }
+	manager.Now = func() time.Time { return time.Now().UTC() }
 	if err := manager.SampleOnce(ctx); err != nil {
 		t.Fatal(err)
 	}

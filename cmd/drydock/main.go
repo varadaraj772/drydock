@@ -94,6 +94,7 @@ Prune flags:
   --dry-run             Report reclaimable Docker space without deleting anything
   --include-build-cache Also prune unused BuildKit build cache
   --server NAME         Target server name or ID (default local)
+  --daemon-url URL      drydockd HTTP API URL for agent nodes
 
 Restore flags:
   --in PATH           TOML source, or - for stdin
@@ -536,6 +537,7 @@ func pruneCmd(cfg config.Config, args []string) error {
 	dryRun := fs.Bool("dry-run", false, "report reclaimable Docker bytes without deleting anything")
 	includeCache := fs.Bool("include-build-cache", false, "also prune unused BuildKit build cache")
 	serverName := fs.String("server", db.ServerModeLocal, "target server name or ID")
+	daemonURL := fs.String("daemon-url", "", "drydockd HTTP API URL for agent nodes")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
 	fs.StringVar(&cfg.MasterKeyPath, "master-key", cfg.MasterKeyPath, "AES master key path")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
@@ -576,6 +578,14 @@ func pruneCmd(cfg config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
+		if server.Mode == db.ServerModeAgent {
+			report, err := pruneAgentViaDaemon(ctx, database, cfg, server, *dryRun, *includeCache, *daemonURL)
+			if err != nil {
+				return err
+			}
+			printPruneReport(report, *dryRun)
+			return nil
+		}
 		var secretManager *secrets.Manager
 		if server.Mode == db.ServerModeSSH {
 			cipher, err := loadCipher(cfg.MasterKeyPath)
@@ -602,13 +612,7 @@ func pruneCmd(cfg config.Config, args []string) error {
 	report, err := prune.Run(ctx, database, pruneRuntime, prune.Options{
 		DryRun: *dryRun, IncludeBuildCache: *includeCache, ServerID: pruneServerID, Logger: logger,
 	})
-	if *dryRun {
-		fmt.Printf("prune dry run: dangling_images=%d reclaimable_bytes=%d protected_images=%d (no changes made)\n",
-			report.DanglingImages, report.ReclaimableBytes, report.ProtectedImages)
-	} else {
-		fmt.Printf("prune complete: images_removed=%d reclaimed_bytes=%d protected_images=%d\n",
-			report.ImagesRemoved, report.ReclaimedBytes, report.ProtectedImages)
-	}
+	printPruneReport(report, *dryRun)
 	return err
 }
 
