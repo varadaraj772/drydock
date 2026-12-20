@@ -6,10 +6,11 @@ This document covers the Drydock daemon, CLI, dashboard, embedded database,
 reverse proxy integration, build pipeline and container runtime configuration.
 It does not cover the security of deployed application code itself.
 
-Drydock is designed for a single server operated by a trusted administrator.
-It is not a hard multi-tenant sandbox. Projects are separated by Docker
-networks and application-level authorization, not by virtual machines or a
-separate kernel.
+Drydock has one control plane operated by a trusted administrator, with an
+optional local, SSH or outbound agent node transport for Docker and Caddy
+workers. It is not a hard multi-tenant sandbox. Projects are separated by
+Docker networks and application-level authorization, not by virtual machines
+or a separate kernel.
 
 ## Assets
 
@@ -19,6 +20,7 @@ separate kernel.
 - Per-project GitHub webhook secrets
 - Registry passwords and notification webhook URLs
 - Optional database add-on passwords
+- Encrypted server SSH private keys and agent join token hashes
 - Session tokens and password hashes
 - Deployed application images, containers and logs
 - The Docker socket and Caddy admin socket
@@ -31,6 +33,8 @@ Trusted:
 - The host kernel, Docker daemon, Caddy process and systemd
 - The Drydock daemon and the administrator who installs it
 - The master key file and database file permissions
+- Remote SSH worker hosts and outbound agent worker hosts trusted by the
+  administrator to run Docker and Caddy containers
 
 Untrusted:
 
@@ -40,6 +44,8 @@ Untrusted:
 - User-supplied repository contents, commands, hostnames and environment
   values
 - Dashboard input from authenticated project members
+- Agent join tokens submitted by unauthenticated clients until SHA-256 hash
+  validation succeeds
 
 ## Administrative plane
 
@@ -52,10 +58,21 @@ Untrusted:
   directly during bootstrap and the panel domain can be proxied by Caddy.
 - Docker access uses `/var/run/docker.sock` through the Docker SDK. No shell is
   used to run Docker commands.
+- Multi-node transports keep Docker and Caddy traffic on Unix sockets. SSH
+  nodes use one pooled `*ssh.Client` with keepalives, bounded context-aware
+  handshakes and automatic reconnect, and dial `direct-streamlocal` Unix socket
+  channels for Docker and Caddy only. TCP port 2375 is never opened.
+- SSH host key verification requires `known_hosts` pinning or an explicit
+  SHA-256 host key fingerprint. Host key mismatches reject the connection.
+- Agent nodes connect outbound over TLS/WebSocket with a Bearer join token.
+  `/api/agent/connect` validates the SHA-256 token hash before upgrading to a
+  `yamux` session. Workers accept streams only for the configured Docker and
+  Caddy Unix sockets; arbitrary TCP targets and non-allowlisted filesystem
+  paths are rejected.
 
-The Docker socket is root-equivalent. A compromised Drydock process or a
-malicious user with daemon access owns the host. Restrict host access and keep
-Docker patched.
+The Docker socket is root-equivalent. A compromised Drydock process, remote
+node or malicious user with daemon access can control workloads on that host.
+Restrict host access and keep Docker patched.
 
 ## Authentication and authorization
 
@@ -69,8 +86,12 @@ Docker patched.
 - Every project route and log stream checks administrator role or explicit
   project membership.
 - Administrative routes for GitHub, registries, notifications, Compose import,
-  domain checks, garbage collection and state restore are restricted to
-  administrators.
+  domain checks, garbage collection, server management, backup configuration
+  and state restore are restricted to administrators. Template listing and
+  deployment require an authenticated session.
+- `GET /api/agent/connect` requires a valid Bearer join token whose SHA-256
+  hash matches an agent-mode `servers` row. Missing, malformed and invalid
+  tokens are rejected before WebSocket upgrade.
 
 ## Secrets
 
@@ -80,8 +101,11 @@ Docker patched.
 - The 32-byte master key is created with mode `0600` in a `0700` directory.
   The installer also enforces ownership by `drydock`.
 - Environment variables, GitHub App credentials, per-project webhook secrets,
-  registry passwords, notification URLs and database add-on passwords are
-  encrypted at rest in SQLite.
+  registry passwords, notification URLs, database add-on passwords and server
+  SSH private keys are encrypted at rest in SQLite.
+- Agent join tokens are generated with `crypto/rand`, shown only at creation
+  and stored as SHA-256 hashes. API, CLI and MCP list responses never return
+  SSH private key ciphertext, raw join tokens or token hashes.
 - Build-time variables are passed only to the builder. Runtime variables are
   decrypted at container creation and injected through `container.Config.Env`.
 - The dashboard returns environment key names only. Raw values are never
@@ -96,7 +120,8 @@ before persistence or SSE broadcast. The redactor:
 - redacts raw values
 - redacts base64 variants and URL-encoded variants
 - covers project variables, GitHub App credentials, per-project webhook
-  secrets, registry passwords, notification URLs and database add-on passwords
+  secrets, registry passwords, notification URLs, database add-on passwords,
+  S3 credentials and server SSH private keys
 
 Redaction is best effort against transformed or fragmented secrets chosen by an
 attacker who controls application code. Do not print secrets deliberately.
@@ -182,16 +207,23 @@ unless `--delete-volume` or `--force` is supplied.
   mode `0700`, snapshot files with mode `0600`, and retention only prunes
   timestamped Drydock backup files.
 - Backup metadata, retention settings, encrypted S3 credentials and upload
-  status live in SQLite tables `backup_config` and `backup_runs` (schema v9).
+  status live in SQLite tables `backup_config` and `backup_runs` (schema v10).
   S3 access and secret keys are sealed with the master key and included in the
   redaction index.
+- Multi-node metadata lives in the `servers` table (schema v10), with the
+  default `local` row seeded and `projects.server_id` defaulting to `local`.
+  SSH private keys are AES-256-GCM sealed in `servers.ssh_key_encrypted` and
+  agent join token hashes are stored in `servers.agent_token_hash`.
 - One-click templates store generated secrets as encrypted project environment
   variables that join the redaction index. Template containers mount only
   deterministic named volumes derived from project ID and declared container
-  path, persisted in `project_build_configs.volumes_json` (schema v9).
+  path, persisted in `project_build_configs.volumes_json` (schema v9, still
+  present in schema v10).
 - `drydock prune` removes only dangling images and optional unused build cache.
   Active deployment images, rollback checkpoints, add-on images and container
   images are protected, and persistent named volumes are never removed.
+  Protection for projects, rollback checkpoints and add-on references is scoped
+  to the selected server with `--server` or `prune.Options.ServerID`.
 - Container metrics and lifecycle markers live in the bounded `project_metrics`
   table. The 60-second sampler only reads Docker stats from the local Engine API
   and removes rows older than 24 hours.
@@ -209,7 +241,13 @@ unless `--delete-volume` or `--force` is supplied.
 - Redaction cannot guarantee removal of secrets that application code encodes
   or splits in unanticipated ways.
 - Caddy, Docker and the host kernel must be patched independently.
-- Single-server deployments have no built-in high availability.
+- Drydock has one control plane with no built-in high availability. Optional
+  SSH and agent workers extend Docker and Caddy nodes, not the SQLite control
+  plane.
+- Remote SSH and agent worker hosts are trusted execution targets. Compromising
+  a worker host compromises containers and volumes on that worker.
+- Agent join tokens are bearer credentials until removed or rotated by
+  removing and re-adding the server. Treat initial token output as secret.
 - Optional database add-ons are single-node containers, not replicated or
   managed database services.
 - Notification webhooks send deployment metadata to third-party endpoints

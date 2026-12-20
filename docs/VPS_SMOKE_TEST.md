@@ -250,9 +250,9 @@ printf '%s\n' \
   | sudo drydock mcp
 ```
 
-Confirm the response lists the fourteen tools, including `reload_project`,
-`get_project_metrics`, `prune_preview` and `list_templates`, and does not
-contain secret values.
+Confirm the response lists the fifteen tools, including `reload_project`,
+`get_project_metrics`, `prune_preview`, `list_templates` and `list_servers`,
+and does not contain secret values.
 
 ## 11. Verify v0.2.2 operations
 
@@ -336,7 +336,88 @@ Verify Umami add-on provisioning and secret encryption:
    and the dashboard Templates view shows resource caps, volumes, add-ons,
    encrypted environment defaults and the deploy form.
 
-## 13. Cleanup
+## 13. Verify v0.3.0 multi-node operations
+
+Verify the schema v10 default local node:
+
+```sh
+sudo drydock server list --json
+```
+
+Confirm the seeded server has `"id": "local"`, `"name": "local"`,
+`"mode": "local"` and online status. Confirm existing projects and migrations
+remain intact, and the JSON output contains no private key material or token
+hash. `drydock server list [--json]`, `GET /api/servers` and MCP `list_servers`
+never return SSH keys, raw agent tokens or token hashes.
+
+Verify an SSH node with a remote Docker and Caddy Unix socket host:
+
+```sh
+sudo drydock server add edge --ssh deploy@203.0.113.20 --port 22 \
+  --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
+sudo drydock server add edge-fp --ssh deploy@203.0.113.20 \
+  --key ~/.ssh/id_ed25519 --fingerprint SHA256:...
+sudo drydock server list
+```
+
+Confirm:
+
+- SSH private keys are encrypted in `servers.ssh_key_encrypted` and are not
+  printed by CLI/API/MCP output or error logs
+- host key verification rejects a wrong fingerprint or unknown/mismatched
+  `known_hosts` entry
+- a dropped SSH connection reconnects cleanly and still tunnels Docker/Caddy
+  Unix-socket HTTP requests (no TCP port 2375 is opened)
+- an existing image project can be deployed with
+  `sudo drydock deploy <project> --server edge`; confirm its `server_id` is
+  assigned to that server and reload/rollback resolve the same remote node
+- `sudo drydock prune --server edge --dry-run` reports protected images scoped
+  to projects assigned to `edge` and makes no mutations
+- `sudo drydock server remove edge` fails while a project is assigned with an
+  actionable message; reassign the project to `local` and removal succeeds
+
+Verify an outbound agent node:
+
+```sh
+sudo drydock server add edge-agent --agent
+```
+
+Copy the one-time join token and exact command, then run on the worker host:
+
+```sh
+sudo drydock agent --join <token> --control-plane https://drydock.example.com
+```
+
+Confirm:
+
+- the control plane validates the SHA-256 join token hash at
+  `GET /api/agent/connect` over TLS/WebSocket and registers the node online
+  with `last_seen_at` in `sudo drydock server list --json`
+- the raw join token is returned only at initial creation and never appears in
+  `GET /api/servers`, CLI list output or MCP `list_servers`
+- concurrent HTTP requests through the agent reach only the worker Docker and
+  Caddy Unix sockets; arbitrary TCP targets and non-allowlisted filesystem
+  socket paths are rejected
+- stopping and restarting `drydock agent` reconnects with exponential backoff
+  and stale control-plane sessions are unregistered and marked offline
+- `DELETE /api/servers/{id}` rejects assigned projects and succeeds after they
+  are reassigned or deleted
+
+Verify the API and MCP surfaces:
+
+```http
+GET /api/servers
+POST /api/servers
+DELETE /api/servers/{id}
+GET /api/agent/connect
+```
+
+Confirm `POST /api/servers` accepts SSH configuration or `"mode": "agent"`,
+and key/token fields are absent from all read responses. Call MCP
+`list_servers` and confirm it returns node name, mode, status and last-seen
+timestamp only.
+
+## 14. Cleanup
 
 If this is a disposable test VPS:
 

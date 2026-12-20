@@ -70,7 +70,7 @@ are also supported.
    Pin the release or choose a custom repository if needed:
 
    ```sh
-   DRYDOCK_VERSION=v0.2.4 sudo -E sh scripts/install.sh
+   DRYDOCK_VERSION=v0.3.0 sudo -E sh scripts/install.sh
    ```
 
 2. Open the printed `http://<server-ip>:8080/setup?token=...` URL and create
@@ -115,8 +115,9 @@ Caddy :80/:443  <--- TLS, host routes, automatic certificates
    |  Unix admin socket /run/caddy/admin.sock, mode 0660
    v
 drydockd
-   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v9
+   |-- SQLite WAL database (/var/lib/drydock/drydock.db), schema v10
    |-- AES-256-GCM master key (/etc/drydock/master.key, mode 0600)
+   |-- NodeClient transports: local default, pooled SSH, outbound agent
    |-- Docker Engine SDK over /var/run/docker.sock
    |     |-- per-project bridge network drydock_net_<project_id>
    |     |-- hardened candidate container on 127.0.0.1:<ephemeral>
@@ -135,11 +136,13 @@ drydockd
    |-- stdio MCP server and Compose importer
 ```
 
-Schema v9 adds `project_build_configs.volumes_json` for persistent application
-volume mounts; v8 extended `backup_config` and `backup_runs` with
-encrypted off-site S3 settings and upload tracking. Opening an older database
-applies the forward-only migrations automatically. Existing projects, routes,
-deployments, scheduled backups and secrets are preserved.
+Schema v10 adds the `servers` table, seeds the default `local` server row and
+adds `projects.server_id` defaulting to `local`. Schema v9 added
+`project_build_configs.volumes_json` for persistent application volume mounts;
+v8 extended `backup_config` and `backup_runs` with encrypted off-site S3
+settings and upload tracking. Opening an older database applies the
+forward-only migrations automatically. Existing projects, routes, deployments,
+scheduled backups and secrets are preserved.
 
 ## One-click app templates
 
@@ -189,6 +192,68 @@ The daemon exposes the embedded preset list through MCP tool `list_templates`.
 The dashboard Templates view shows resource caps, volumes, add-ons and secret
 placeholders, accepts a project name and optional domain, and deploys through
 the same API.
+
+## Optional multi-node servers
+
+Drydock ships with one local node and keeps the single-node default near the
+19 MB idle RAM target. Optional remote nodes use the same `NodeClient` transport
+interface in `internal/node` with `local`, `ssh` and `agent` modes. Projects
+carry `server_id` (default `local`), and deploy, reload, rollback,
+deploy-image, server-scoped prune and the metrics sampler resolve the assigned
+node through the node manager.
+
+### SSH nodes
+
+```sh
+drydock server add edge --ssh deploy@10.0.0.5 --port 22 \
+  --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
+drydock server list --json
+drydock deploy my-app --server edge
+drydock prune --server edge --dry-run
+drydock server remove edge
+```
+
+SSH nodes keep one pooled `*ssh.Client` per server with keepalive probes,
+context-cancelled handshake cleanup, bounded timeouts and automatic reconnect
+after dropped connections. Docker and Caddy HTTP transports dial only the
+remote Docker and Caddy admin Unix sockets through SSH direct-streamlocal
+channels; TCP port 2375 is never opened. Host key verification requires a
+`known_hosts` file or an explicit SHA-256 fingerprint (`--fingerprint`). SSH
+private keys are sealed with AES-256-GCM in `servers.ssh_key_encrypted`, added
+to the redaction index and never returned by API, CLI or MCP output.
+
+### Outbound agent nodes
+
+```sh
+# On the control plane: prints a join token once and the exact worker command.
+drydock server add edge-agent --agent
+
+# On the worker host: outbound TLS/WebSocket connection, same drydock binary.
+drydock agent --join <token> --control-plane https://drydock.example.com
+```
+
+The control plane stores only the SHA-256 hash of the join token in
+`servers.agent_token_hash` and validates Bearer tokens on
+`GET /api/agent/connect` before upgrading to WebSocket and a `yamux` session.
+Raw join tokens are never returned after initial creation. The worker accepts
+only allowlisted Docker Engine and Caddy admin Unix socket streams; arbitrary
+TCP targets and non-allowlisted filesystem paths are rejected. Disconnects use
+exponential backoff reconnect and stale sessions are unregistered and marked
+offline.
+
+`drydock server add --ssh` and `--agent` use the same server table and API.
+`drydock server remove <name>` refuses to delete a server while projects are
+still assigned and reports how many must be reassigned or deleted first.
+
+```http
+GET /api/servers
+POST /api/servers
+DELETE /api/servers/{id}
+GET /api/agent/connect
+```
+
+The MCP server exposes read-only `list_servers` returning node name, mode,
+status and last-seen timestamp with keys and tokens redacted.
 
 Release flow:
 
@@ -546,9 +611,11 @@ Tools:
 - `service_lifecycle`
 - `prune_preview` (read-only dry run; never deletes images or cache)
 - `list_templates` (read-only embedded app template registry)
+- `list_servers` (read-only node name, mode, status and last-seen timestamp)
 
 Every response passes through the secret redactor. The server never returns
-environment values, passwords, S3 keys or webhook URLs.
+environment values, passwords, S3 keys, SSH private keys, agent join tokens or
+webhook URLs.
 
 ## Compose import
 
@@ -585,10 +652,16 @@ drydock backup list                List scheduled backup files
 drydock backup prune --keep N      Keep the newest N timestamped backup sets
 drydock backup test-s3             Test the configured S3 bucket connection
 drydock backup pull KEY|latest     Download a remote backup object
-drydock prune [--dry-run]          Prune dangling images and optional build cache
+drydock prune [--dry-run] [--include-build-cache] [--server NAME]
 drydock reload PROJECT             Reload config and secrets on the active local image
 drydock rollback PROJECT           Redeploy the last healthy image
+drydock deploy PROJECT [--server NAME]
 drydock deploy-image PROJECT       Deploy a prebuilt OCI image
+drydock server add <name> --ssh user@host [--port 22] [--key PATH] [--known-hosts PATH] [--fingerprint FP]
+drydock server add <name> --agent
+drydock server list [--json]
+drydock server remove <name>
+drydock agent --join <token> --control-plane <url>
 drydock template list [--json]     List embedded one-click app templates
 drydock template show <id> [--json]  Show one embedded template schema
 drydock template deploy <id> --name <project> [--domain <domain>] [--dry-run]
@@ -610,7 +683,12 @@ drydock doctor
 drydock doctor --json
 drydock reload my-app
 drydock rollback my-app
+drydock deploy my-app --server edge
 drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
+drydock server add edge --ssh deploy@10.0.0.5 --port 22 --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts
+drydock server add edge-agent --agent
+drydock server list --json
+drydock agent --join <token> --control-plane https://drydock.example.com
 drydock template deploy umami --name analytics --domain stats.example.com
 drydock template deploy umami --name analytics --dry-run
 drydock domain check app.example.com --json
@@ -624,7 +702,7 @@ drydock prune --dry-run --include-build-cache
 drydock restore --snapshot /var/lib/drydock/drydock-backup.db
 drydock export --out backup.toml --with-secrets --bundle backup.secrets.enc
 drydock restore --in backup.toml --bundle backup.secrets.enc
-drydock upgrade --version v0.2.4
+drydock upgrade --version v0.3.0
 drydock upgrade --no-restart
 ```
 
@@ -641,6 +719,10 @@ The dashboard uses the same HTTP API. Routes are authenticated unless noted.
 | `GET` | `/healthz` | health and database status |
 | `GET` | `/api/system/doctor` | host, socket, disk and backup diagnostics |
 | `POST` | `/api/system/prune` | safe dangling image and optional cache prune (`dry_run`) |
+| `GET` | `/api/servers` | list local, SSH and agent nodes with secrets redacted |
+| `POST` | `/api/servers` | add an SSH server or generate an agent join token |
+| `DELETE` | `/api/servers/{id}` | remove an unassigned remote server |
+| `GET` | `/api/agent/connect` | Bearer token authenticated agent WebSocket upgrade |
 | `GET` | `/api/projects` | list projects |
 | `POST` | `/api/projects/{id}/deployments` | queue a build or image deploy |
 | `POST` | `/api/projects/{id}/deploy-image` | deploy a prebuilt image |
@@ -726,10 +808,14 @@ Installer-only variables:
   decrypted only when creating the container and are injected as
   `container.Config.Env`.
 - Build and deployment logs pass through streaming redaction before SQLite
-  persistence and SSE broadcast. Registry passwords, notification URLs and
-  encrypted S3 credentials are included in the redaction index.
+  persistence and SSE broadcast. Registry passwords, notification URLs,
+  encrypted S3 credentials and server SSH private keys are included in the
+  redaction index.
 - Caddy's admin API is reachable only through a Unix socket owned by
   `caddy:drydock` with mode `0660`. TCP port 2019 is not used.
+- Remote SSH nodes tunnel only Docker and Caddy Unix sockets with strict host
+  key verification. Agent nodes store SHA-256 join token hashes and allow only
+  configured Docker and Caddy Unix socket streams.
 - App containers drop all capabilities, set `no-new-privileges`, run with
   explicit memory, CPU and optional PID limits, and publish only on loopback.
 - Project and log routes enforce admin or project-membership checks.
@@ -779,12 +865,16 @@ The installer and self-upgrade command consume those assets directly.
 Release material:
 
 - [Changelog](CHANGELOG.md)
+- [v0.3.0 release notes](docs/RELEASE_v0.3.0.md)
+- [v0.2.4 release notes](docs/RELEASE_v0.2.4.md)
 - [v0.1.0 release notes](docs/RELEASE_v0.1.0.md)
 - [VPS smoke test](docs/VPS_SMOKE_TEST.md)
 
 ## Limitations
 
-- Drydock is a single-server control plane by design.
+- Drydock has one control plane and no multi-control-plane high availability.
+  Optional SSH and outbound agent nodes extend Docker and Caddy workers, not
+  the SQLite control-plane database.
 - Docker daemon access is root-equivalent. Treat the Docker socket as a root
   credential and run Drydock only on a host you control.
 - Containers are isolated with Docker bridges and capabilities, not a separate

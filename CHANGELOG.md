@@ -3,6 +3,66 @@
 All notable changes to Drydock are documented here. The project follows
 semantic versioning for release tags.
 
+## v0.3.0
+
+Schema v10 adds the `servers` table, seeds the default `local` node and adds
+`projects.server_id` defaulting to `local`. Opening an older database applies
+the forward-only migration automatically and preserves existing data.
+
+### Added
+
+- Unified `NodeClient` interface in `internal/node` with `local`, `ssh` and
+  `agent` modes. Single-node installations continue to use the existing local
+  Docker and Caddy Unix-socket clients with near the 19 MB idle RAM target.
+- Pooled SSH Unix-socket tunneling using `golang.org/x/crypto/ssh`. One
+  `*ssh.Client` is cached per remote server with keepalive probes, context-aware
+  handshake cancellation, bounded timeouts and automatic reconnect after a
+  dropped connection. Docker and Caddy HTTP transports dial their remote Unix
+  sockets directly through the SSH connection and never open TCP port 2375.
+- SSH host key verification through `known_hosts` pinning or an explicit
+  SHA-256 fingerprint. Private keys are stored as AES-256-GCM ciphertext in
+  `servers.ssh_key_encrypted`, added to the redaction index and never returned
+  by API, CLI or MCP responses.
+- Outbound multiplexed agent transport using `github.com/hashicorp/yamux` over
+  a TLS/WebSocket connection initiated by `drydock agent --join <token>
+  --control-plane <url>`. Join tokens are shown only at creation, stored as
+  SHA-256 hashes in `servers.agent_token_hash` and validated as Bearer tokens by
+  `GET /api/agent/connect`.
+- Worker stream allowlist: agents proxy only the configured local Docker Engine
+  and Caddy admin Unix sockets. Arbitrary TCP targets and non-allowlisted
+  filesystem socket paths are rejected. Reconnects use exponential backoff and
+  stale control-plane sessions are unregistered and marked offline.
+- Thread-safe `node.Manager` caching active `NodeClient` instances by
+  `server_id`, closing all cached clients cleanly on shutdown or root context
+  cancellation, plus a node resolver wired into the deploy engine, reload,
+  rollback, deploy-image, server-scoped prune and metrics sampler.
+- CLI commands `drydock server add <name> --ssh user@host [--port 22]
+  [--key PATH] [--known-hosts PATH] [--fingerprint FP]`,
+  `drydock server add <name> --agent`, `drydock server list [--json]`,
+  `drydock server remove <name>`, `drydock agent --join <token>
+  --control-plane <url>`, `drydock deploy <project> --server <name>` and
+  `drydock prune --server <name>`.
+- API endpoints `GET /api/servers`, `POST /api/servers`,
+  `DELETE /api/servers/{id}` and `GET /api/agent/connect`, plus project
+  `server_id` support. Read-only MCP tool `list_servers` returns node name,
+  mode, status and last-seen timestamp with keys and tokens redacted.
+- Server-scoped prune protection through `prune.Options.ServerID`: active
+  deployment images, rollback checkpoints and add-on image references are
+  matched only for projects assigned to the target server.
+
+### Changed
+
+- SQLite schema is now version 10. The seeded `local` server row is idempotent
+  and all existing projects default to `server_id = local`.
+- `LocalNode.Health` reports closed nodes as offline.
+- Agent `Authorization` Bearer scheme parsing is RFC-style case-insensitive
+  while still rejecting missing, malformed and invalid tokens.
+- `drydock server remove` fails with an actionable message when projects are
+  still assigned and succeeds after they are reassigned or deleted.
+- Adversarial tests cover populated v9 to v10 migration, SSH host-key and
+  cancellation behavior, agent allowlist and reconnect cleanup, node lifecycle,
+  server removal guards and server-scoped prune protection.
+
 ## v0.2.4
 
 Schema v9 adds `volumes_json` to `project_build_configs` so application

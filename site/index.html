@@ -42,7 +42,7 @@
         "name": "Drydock",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Linux",
-        "softwareVersion": "0.2.4",
+        "softwareVersion": "0.3.0",
         "license": "https://opensource.org/licenses/MIT",
         "url": "https://drydock.varada.me/",
         "codeRepository": "https://github.com/varadaraj772/drydock",
@@ -279,13 +279,14 @@
         <polygon points="68.5,77.6 111,53.1 111,79.2 68.5,103.8" fill="currentColor"/>
       </svg>
       <span class="font-semibold text-[15px] tracking-tight">Drydock</span>
-      <span class="text-xs text-zinc-500 ml-1">v0.2.4</span>
+      <span class="text-xs text-zinc-500 ml-1">v0.3.0</span>
     </a>
 
     <nav class="flex items-center gap-5 sm:gap-6 text-xs text-zinc-400">
       <a href="#principles" class="hover:text-zinc-100 transition-colors hidden md:inline">Architecture</a>
       <a href="#workloads" class="hover:text-zinc-100 transition-colors hidden sm:inline">Workloads</a>
       <a href="#templates" class="hover:text-zinc-100 transition-colors hidden sm:inline">Templates</a>
+      <a href="#nodes" class="hover:text-zinc-100 transition-colors hidden sm:inline">Nodes</a>
       <a href="#benchmarks" class="hover:text-zinc-100 transition-colors hidden sm:inline">Compare</a>
       <a href="#verification" class="hover:text-zinc-100 transition-colors hidden lg:inline">Verification</a>
       <a href="#faq" class="hover:text-zinc-100 transition-colors hidden sm:inline">FAQ</a>
@@ -325,7 +326,7 @@
       </h1>
 
       <p class="mt-6 text-base sm:text-lg text-zinc-400 leading-relaxed max-w-2xl">
-        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, automatic 30-second crash rollbacks, optional database add-ons, config-only reloads, scheduled backups and bounded 24-hour metrics timelines, with no Postgres or Redis control plane to babysit.
+        Drydock is a single-binary Go daemon that coordinates Docker and Caddy over Unix sockets. Readiness-gated cutovers, AES-256-GCM secrets, automatic 30-second crash rollbacks, optional database add-ons, optional SSH or outbound agent nodes, config-only reloads, scheduled backups and bounded 24-hour metrics timelines, with no Postgres or Redis control plane to babysit.
       </p>
     </section>
 
@@ -470,11 +471,11 @@
     <section id="verification" class="mt-16 border-t border-zinc-800/80 pt-12">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.2.4</p>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Release Verification &middot; v0.3.0</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Race-tested, vetted and built from source.</h2>
         </div>
-        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.2.4" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
-          <span>Inspect v0.2.4 release assets</span>
+        <a href="https://github.com/varadaraj772/drydock/releases/tag/v0.3.0" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">
+          <span>Inspect v0.3.0 release assets</span>
           <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-right w-3.5 h-3.5" aria-hidden="true"><path d="M7 7h10v10" /><path d="M7 17 17 7" /></svg>
         </a>
       </div>
@@ -520,7 +521,7 @@
       <div class="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg p-5">
           <div class="flex items-center justify-between border-b border-zinc-800 pb-3 text-xs">
-            <span class="font-medium text-zinc-200">Covered in v0.2.4</span>
+            <span class="font-medium text-zinc-200">Covered in v0.3.0</span>
             <span class="text-emerald-400">Unit, integration and race coverage</span>
           </div>
           <div class="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 text-xs text-zinc-400">
@@ -546,6 +547,8 @@
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup list</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock backup prune --keep 7</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock template list --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server list --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy app --server edge</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy-image app --image ref</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock domain check app.example.com</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock import compose.yml --apply</div>
@@ -653,7 +656,7 @@
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Day-Two Operations</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Reload, back up and observe without a sidecar.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Schema v9 &middot; automatic forward migration</p>
+        <p class="text-xs text-zinc-500">Schema v10 &middot; automatic forward migration</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -699,7 +702,7 @@
           <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">One-Click Templates</p>
           <h2 class="font-serif text-3xl text-zinc-50 mt-1">Ship curated apps with encrypted defaults and persistent volumes.</h2>
         </div>
-        <p class="text-xs text-zinc-500">Schema v9 &middot; go:embed registry &middot; no remote fetch</p>
+        <p class="text-xs text-zinc-500">Schema v10 &middot; go:embed registry &middot; no remote fetch</p>
       </div>
 
       <div class="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
@@ -754,6 +757,8 @@
         <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg p-5">
           <div class="font-mono text-xs text-zinc-300 space-y-2">
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock template list --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server list --json</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy app --server edge</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock template show vaultwarden</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock template deploy umami --name analytics --dry-run</div>
             <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock template deploy n8n --name workflows --domain n8n.example.com</div>
@@ -768,6 +773,55 @@
           </p>
         </div>
       </div>
+    </section>
+
+    <!-- Optional Multi-Node -->
+    <section id="nodes" class="mt-24 border-t border-zinc-800/80 pt-16">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <p class="text-xs font-medium uppercase tracking-wider text-zinc-500">Optional Multi-Node</p>
+          <h2 class="font-serif text-3xl text-zinc-50 mt-1">One control plane, optional SSH and outbound agent workers.</h2>
+        </div>
+        <p class="text-xs text-zinc-500">Schema v10 &middot; local default &middot; ~19 MB idle target</p>
+      </div>
+
+      <div class="mt-8 grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">SSH nodes</span>
+            <span class="text-emerald-400">Pooled *ssh.Client</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">Unix socket tunnels without TCP 2375</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            Each remote server keeps one pooled SSH client with keepalives, context-aware handshake cleanup, bounded timeouts and reconnect. Docker and Caddy HTTP transports dial their remote Unix sockets through SSH direct-streamlocal channels. Host keys require <code class="font-mono text-xs text-zinc-300">known_hosts</code> pinning or a SHA-256 fingerprint. SSH private keys are AES-256-GCM sealed in SQLite and redacted from every output.
+          </p>
+          <div class="mt-4 space-y-2 font-mono text-xs text-zinc-300">
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server add edge --ssh deploy@10.0.0.5 --key ~/.ssh/id_ed25519 --known-hosts ~/.ssh/known_hosts</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock deploy app --server edge</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock prune --server edge --dry-run</div>
+          </div>
+        </div>
+
+        <div class="bg-[#111215] border border-zinc-800/90 rounded-lg p-5">
+          <div class="flex items-center justify-between text-xs text-zinc-500">
+            <span class="font-medium">Outbound agent</span>
+            <span class="text-amber-300">WebSocket + yamux</span>
+          </div>
+          <h3 class="text-sm font-medium text-zinc-100 mt-2.5">Worker-initiated reverse tunnel</h3>
+          <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
+            <code class="font-mono text-xs text-zinc-300">drydock server add edge-agent --agent</code> prints a join token once and stores only its SHA-256 hash. The same binary runs <code class="font-mono text-xs text-zinc-300">drydock agent</code> outbound over TLS/WebSocket and multiplexes Docker and Caddy Unix-socket streams with yamux. Workers allowlist only those two sockets, reject arbitrary TCP or filesystem paths, reconnect with exponential backoff and clean up stale control-plane sessions.
+          </p>
+          <div class="mt-4 space-y-2 font-mono text-xs text-zinc-300">
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server add edge-agent --agent</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock agent --join &lt;token&gt; --control-plane https://drydock.example.com</div>
+            <div class="bg-[#0C0D0F] border border-zinc-800/80 rounded px-3 py-2">drydock server list --json</div>
+          </div>
+        </div>
+      </div>
+
+      <p class="mt-5 text-xs leading-5 text-zinc-500">
+        Node lookup is wired into the deploy engine, reload, rollback, server-scoped prune and metrics sampler. Projects carry <code class="font-mono text-zinc-400">server_id</code> defaulting to <code class="font-mono text-zinc-400">local</code>, with <code class="font-mono text-zinc-400">drydock server remove</code> refusing to delete nodes that still own projects. API routes <code class="font-mono text-zinc-400">GET/POST /api/servers</code>, <code class="font-mono text-zinc-400">DELETE /api/servers/{id}</code> and <code class="font-mono text-zinc-400">GET /api/agent/connect</code> complement read-only MCP <code class="font-mono text-zinc-400">list_servers</code>, with SSH keys and agent tokens always redacted.
+      </p>
     </section>
 
     <!-- Portable State & CLI Section -->
@@ -796,7 +850,7 @@
       <div class="lg:col-span-7 bg-[#111215] border border-zinc-800 rounded-lg overflow-hidden">
         <div class="px-4 py-2.5 border-b border-zinc-800 flex items-center justify-between text-xs text-zinc-500">
           <code class="font-mono text-zinc-300">drydock.toml</code>
-          <span>Format version 1 &middot; schema v9</span>
+          <span>Format version 1 &middot; schema v10</span>
         </div>
         <pre class="p-5 font-mono text-xs leading-6 text-zinc-300 overflow-x-auto"><code><span class="text-zinc-500"># Generated by drydock export</span>
 format_version = <span class="text-emerald-400">1</span>
@@ -1066,7 +1120,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
             <span class="text-xs font-medium text-amber-300">04 &middot; GitHub-first pipeline</span>
             <h3 class="text-sm font-medium text-zinc-100 mt-2">GitHub Apps &amp; GHCR native</h3>
             <p class="mt-1.5 text-xs text-zinc-400 leading-relaxed">
-              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.2.4.
+              Built around GitHub App manifests, HMAC webhooks, and GHCR pull tokens. GitLab and Gitea webhooks are not yet supported in v0.3.0.
             </p>
           </div>
         </div>
@@ -1181,7 +1235,7 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
           Ready to reclaim your VPS memory?
         </h2>
         <p class="mt-2 text-sm text-zinc-400 leading-relaxed">
-          Install Drydock v0.2.4 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
+          Install Drydock v0.3.0 in under a minute, inspect the MIT-licensed Go codebase, or star the repository to follow upcoming releases.
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3 shrink-0">

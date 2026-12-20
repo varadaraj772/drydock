@@ -1,8 +1,8 @@
 # Drydock
 
-> Drydock is an open-source (MIT) single-node self-hosted PaaS written in Go. One static binary coordinates Docker and Caddy over Unix sockets to build from Git or deploy prebuilt images with zero-downtime blue/green releases, automatic rollback and AES-256-GCM encrypted secrets. Idle memory is about 19 MB. It targets one Debian or Ubuntu server (amd64 or arm64), such as a small VPS.
+> Drydock is an open-source (MIT) self-hosted PaaS written in Go. One control plane single static binary coordinates Docker and Caddy over Unix sockets to build from Git or deploy prebuilt images with zero-downtime blue/green releases, automatic rollback and AES-256-GCM encrypted secrets. Optional SSH and outbound agent workers extend Docker and Caddy to additional hosts while the local default stays near 19 MB idle RAM. It targets Debian or Ubuntu (amd64 or arm64), such as a small VPS.
 
-Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for a single server. It is not a multi-server cluster manager.
+Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for a single control plane with optional worker nodes. It is not a multi-control-plane cluster manager.
 
 ## Key facts
 
@@ -12,10 +12,11 @@ Drydock is a lightweight alternative to Coolify, Dokploy, Dokku and CapRover for
 - Deploy sources: Git builds (Dockerfile or Railpack), remote CI through GitHub Actions, prebuilt OCI images, Compose import.
 - Optional PostgreSQL, Redis and MongoDB add-ons with encrypted credentials and named volumes.
 - Secrets encrypted at rest with AES-256-GCM; log redaction before storage; per-project webhook secrets.
-- Embedded one-click app templates (`uptime-kuma`, `pocketbase`, `umami`, `vaultwarden`, `n8n`) bundled with `go:embed`; encrypted environment defaults, persistent named volumes (`volumes_json`, schema v9), optional database add-on reuse or PostgreSQL provisioning and standard blue/green image deploys.
-- Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments, including a read-only prune preview and read-only template listing.
+- Embedded one-click app templates (`uptime-kuma`, `pocketbase`, `umami`, `vaultwarden`, `n8n`) bundled with `go:embed`; encrypted environment defaults, persistent named volumes (`volumes_json`), optional database add-on reuse or PostgreSQL provisioning and standard blue/green image deploys.
+- Optional multi-node `NodeClient` transports: pooled SSH Unix-socket tunnels with known_hosts/fingerprint verification and AES-256-GCM encrypted keys, plus outbound WebSocket/yamux `drydock agent` workers with SHA-256 hashed join tokens and strict Docker/Caddy socket allowlisting (schema v10).
+- Built-in stdio MCP server (`drydock mcp`) so AI agents can manage deployments, including read-only prune preview, template listing and server listing with keys and tokens redacted.
 - Config-only zero-downtime reload (`drydock reload`), built-in scheduled backups with encrypted S3 off-site uploads and retention pruning, safe Docker image/build-cache pruning, and bounded 24-hour CPU/RSS and crash timelines.
-- License: MIT. Current release: v0.2.4.
+- License: MIT. Current release: v0.3.0.
 
 ## Install
 
