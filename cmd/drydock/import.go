@@ -14,12 +14,14 @@ import (
 	"github.com/varadaraj772/drydock/internal/compose"
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/docker"
+	"github.com/varadaraj772/drydock/internal/importplan"
 	"github.com/varadaraj772/drydock/internal/secrets"
 )
 
 func importCmd(cfg config.Config, args []string) error {
 	fs := flag.NewFlagSet("drydock import", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
+	from := fs.String("from", "", "normalized source importer: compose, dokku or coolify")
 	dryRun := fs.Bool("dry-run", false, "preview only (default)")
 	apply := fs.Bool("apply", false, "create projects, env vars and database services")
 	jsonOut := fs.Bool("json", false, "emit the preview as JSON")
@@ -35,10 +37,19 @@ func importCmd(cfg config.Config, args []string) error {
 		return err
 	}
 	if len(positional) != 1 {
-		return errors.New("usage: drydock import COMPOSE_FILE [--dry-run|--apply]")
+		return errors.New("usage: drydock import [--from <compose|dokku|coolify>] <path> [--dry-run|--apply]")
 	}
 	if *dryRun && *apply {
 		return errors.New("--dry-run and --apply are mutually exclusive")
+	}
+	if source := strings.TrimSpace(*from); source != "" {
+		if *apply {
+			return fmt.Errorf("--apply is not implemented for --from %s imports yet; run with --dry-run", source)
+		}
+		if !*dryRun {
+			return fmt.Errorf("--from %s requires --dry-run; --apply is not implemented yet", source)
+		}
+		return runNormalizedImport(source, positional[0], *jsonOut)
 	}
 	data, err := os.ReadFile(positional[0])
 	if err != nil {
@@ -125,5 +136,69 @@ func printPreview(preview compose.Preview) {
 	}
 	for _, warning := range preview.Warnings {
 		fmt.Printf("\n  warning: %s\n", warning)
+	}
+}
+
+func runNormalizedImport(source, path string, jsonOut bool) error {
+	plan, err := importplan.Load(source, path)
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(plan); err != nil {
+			return err
+		}
+	} else {
+		printImportPlan(plan)
+		fmt.Fprintln(os.Stderr, "\ndry run: no changes were made.")
+	}
+	if len(plan.Errors) > 0 {
+		return fmt.Errorf("import plan has %d blocking error(s); no changes were made", len(plan.Errors))
+	}
+	return nil
+}
+
+func printImportPlan(plan *importplan.Plan) {
+	fmt.Printf("%s import preview (%s): %d services\n", plan.Source, plan.Path, len(plan.Services))
+	for _, service := range plan.Services {
+		fmt.Printf("\n  service %s\n", service.Name)
+		if service.SourceType != "" {
+			fmt.Printf("    source: %s\n", service.SourceType)
+		}
+		if service.Image != "" {
+			fmt.Printf("    image: %s\n", service.Image)
+		}
+		if service.Build {
+			fmt.Printf("    build: %s (%s)\n", service.BuildContext, service.Dockerfile)
+		}
+		if len(service.Domains) > 0 {
+			fmt.Printf("    domains: %s\n", strings.Join(service.Domains, ", "))
+		}
+		if service.ContainerPort > 0 {
+			fmt.Printf("    port: %d\n", service.ContainerPort)
+		}
+		if len(service.EnvKeys) > 0 {
+			fmt.Printf("    env keys: %s\n", strings.Join(service.EnvKeys, ", "))
+		}
+		if len(service.Volumes) > 0 {
+			fmt.Printf("    volumes: %s\n", strings.Join(service.Volumes, ", "))
+		}
+		if len(service.CapAdd) > 0 {
+			fmt.Printf("    cap_add: %s\n", strings.Join(service.CapAdd, ", "))
+		}
+	}
+	if len(plan.Errors) > 0 {
+		fmt.Println("\n  blockers:")
+		for _, item := range plan.Errors {
+			fmt.Printf("    error: %s\n", item)
+		}
+	}
+	if len(plan.Warnings) > 0 {
+		fmt.Println("\n  warnings:")
+		for _, item := range plan.Warnings {
+			fmt.Printf("    warning: %s\n", item)
+		}
 	}
 }

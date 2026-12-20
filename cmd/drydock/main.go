@@ -58,7 +58,7 @@ Commands:
   agent      Run the outbound worker tunnel for agent nodes
   template   List, inspect or deploy embedded one-click app templates
   domain     Check DNS, ports, Caddy and TLS for a domain
-  import     Preview or apply a Docker Compose file
+  import     Preview or apply Compose, Dokku or Coolify imports
   mcp        Serve Model Context Protocol tools over stdio
   service    Manage optional database services
   upgrade    Install a newer drydock release
@@ -95,6 +95,12 @@ Prune flags:
   --include-build-cache Also prune unused BuildKit build cache
   --server NAME         Target server name or ID (default local)
   --daemon-url URL      drydockd HTTP API URL for agent nodes
+
+Import flags:
+  --from SOURCE         Read-only normalized source: compose, dokku or coolify
+  --dry-run             Preview without mutating SQLite, Docker or Caddy
+  --apply               Apply a Compose import (not supported with --from yet)
+  --json                Emit the normalized preview as JSON
 
 Restore flags:
   --in PATH           TOML source, or - for stdin

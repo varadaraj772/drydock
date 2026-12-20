@@ -122,6 +122,7 @@ Compose preview and import:
 ```sh
 drydock import compose.yml
 drydock import compose.yml --apply --domain-suffix apps.example.com
+drydock import --from compose compose.yml --dry-run --json
 ```
 
 ## Architecture
@@ -652,6 +653,20 @@ volumes and deploy resource limits. PostgreSQL, Redis, Valkey and MongoDB
 images are classified as database add-ons. Environment values are imported as
 encrypted project variables and are not shown in the preview.
 
+Normalized read-only previews are available for Compose, Dokku and Coolify
+inputs. These previews never mutate SQLite, Docker or Caddy, and `--apply` is
+not implemented for `--from` yet:
+
+```sh
+drydock import --from compose compose.yml --dry-run --json
+drydock import --from dokku /path/to/dokku/app --dry-run --json
+drydock import --from coolify coolify-export.json --dry-run --json
+```
+
+The normalized plan separates blocking `errors` from non-blocking `warnings`,
+reports environment key names only with values redacted, and warns about
+unsupported capabilities, privileged services and unsupported Coolify add-ons.
+
 API equivalents:
 
 ```http
@@ -686,6 +701,7 @@ drydock template show <id> [--json]  Show one embedded template schema
 drydock template deploy <id> --name <project> [--domain <domain>] [--dry-run]
 drydock domain check DOMAIN        Check DNS, ports, Caddy and TLS
 drydock import COMPOSE_FILE        Preview or apply a Compose file
+drydock import --from SOURCE PATH --dry-run [--json]  Preview Compose, Dokku or Coolify
 drydock mcp                        Serve MCP tools over stdio
 drydock service <command>          Manage optional database services
 drydock upgrade [flags]            Install a newer GitHub release
