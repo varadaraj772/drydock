@@ -50,6 +50,25 @@ are also supported.
 - **Flexible:** Git builds, remote CI, prebuilt registry images and Compose
   import, with optional Postgres, Redis and MongoDB add-ons.
 
+## Benchmark snapshot
+
+Real v0.3.1 run on a redacted 955 MiB Ubuntu 24.04 VPS (`vps-955mb-bench`,
+schema v11, Docker 29.10.2, Caddy 2.11.9):
+
+| Metric | Measured |
+| --- | ---: |
+| `drydockd` idle / peak RSS | 15.1 MiB / 16.6 MiB |
+| `uptime-kuma` template deploy with `cap_add` | 48.3s |
+| Config-only reload | 39.6s |
+| Crash rollback | 3.4s |
+| `drydock backup --out` | 0.032s |
+| `drydock prune --server local --dry-run` | 0.073s |
+| Failed template cleanup / same-slug redeploy | 6.5s / 36.4s |
+
+See [docs/BENCHMARKS.md](docs/BENCHMARKS.md) for full memory, swap, disk,
+lifecycle and MCP redaction results. `go test -race` and `npm run build` were
+run locally, not on the benchmark host.
+
 ## Requirements
 
 - Debian or Ubuntu on `amd64` or `arm64`
@@ -865,9 +884,11 @@ The installer and self-upgrade command consume those assets directly.
 Release material:
 
 - [Changelog](CHANGELOG.md)
+- [v0.3.1 release notes](docs/RELEASE_v0.3.1.md)
 - [v0.3.0 release notes](docs/RELEASE_v0.3.0.md)
 - [v0.2.4 release notes](docs/RELEASE_v0.2.4.md)
 - [v0.1.0 release notes](docs/RELEASE_v0.1.0.md)
+- [Benchmarks](docs/BENCHMARKS.md)
 - [VPS smoke test](docs/VPS_SMOKE_TEST.md)
 
 ## Limitations

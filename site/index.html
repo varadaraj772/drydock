@@ -892,6 +892,44 @@ build_time = <span class="text-emerald-400">false</span></code></pre>
         <p class="text-xs text-zinc-500">Measured on Ubuntu 24.04 amd64 &middot; Leaves 96%+ of a 512 MB VPS free</p>
       </div>
 
+      <div class="mt-8 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">Bench host</div>
+          <div class="mt-1 font-mono text-zinc-200">vps-955mb-bench</div>
+          <div class="mt-0.5 text-zinc-500">Ubuntu 24.04 &middot; 955 MiB</div>
+        </div>
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">drydockd idle RSS</div>
+          <div class="mt-1 font-mono text-zinc-200">15.1 MiB</div>
+          <div class="mt-0.5 text-zinc-500">VmHWM 16.6 MiB</div>
+        </div>
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">uptime-kuma deploy</div>
+          <div class="mt-1 font-mono text-zinc-200">48.3s</div>
+          <div class="mt-0.5 text-zinc-500">cap_add + healthy</div>
+        </div>
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">Reload / rollback</div>
+          <div class="mt-1 font-mono text-zinc-200">39.6s / 3.4s</div>
+          <div class="mt-0.5 text-zinc-500">config-only / crash</div>
+        </div>
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">Backup / prune</div>
+          <div class="mt-1 font-mono text-zinc-200">0.032s / 0.073s</div>
+          <div class="mt-0.5 text-zinc-500">integrity ok / no mutations</div>
+        </div>
+        <div class="bg-[#111215] border border-zinc-800 rounded-lg p-3">
+          <div class="text-[10px] uppercase tracking-wide text-zinc-500">Template cleanup</div>
+          <div class="mt-1 font-mono text-zinc-200">6.5s</div>
+          <div class="mt-0.5 text-zinc-500">same-slug redeploy 36.4s</div>
+        </div>
+      </div>
+
+      <p class="mt-4 text-xs leading-5 text-zinc-500">
+        Measured on Drydock v0.3.1 (schema v11, Docker 29.10.2, Caddy 2.11.9). Full VmRSS, VmHWM, swap, disk, lifecycle and MCP redaction tables are in
+        <a href="https://github.com/varadaraj772/drydock/blob/main/docs/BENCHMARKS.md" target="_blank" rel="noopener noreferrer" class="text-zinc-300 hover:text-amber-300 underline underline-offset-4 transition-colors">docs/BENCHMARKS.md</a>.
+      </p>
+
       <!-- Visual Idle RAM Bar Comparison -->
       <div class="mt-8 bg-[#111215] border border-zinc-800 rounded-lg p-6 space-y-4">
         <div class="flex items-center justify-between text-xs text-zinc-400">
