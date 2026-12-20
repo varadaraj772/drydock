@@ -30,8 +30,9 @@ Node, PHP or JVM control plane to run on the host. On a redacted 955 MiB Ubuntu
 Drydock is a practical Coolify alternative, Dokploy alternative and Dokku
 alternative when low-RAM VPS deployment, a predictable Go daemon and a small
 SQLite deployment tool matter more than multi-service control-plane sprawl. It
-also includes a stdio MCP deployment server and read-only dry-run importers for
-Docker Compose, Dokku and Coolify migrations.
+also includes a stdio MCP deployment server and normalized importers for Docker
+Compose, Dokku and Coolify migrations with read-only dry-run previews and
+validated daemon-API apply.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/varadaraj772/drydock/main/scripts/install.sh | sudo sh
@@ -58,9 +59,11 @@ are also supported.
   checks and a stdio MCP server.
 - **Flexible:** Git builds, remote CI, prebuilt registry images and Compose
   import, with optional Postgres, Redis and MongoDB add-ons.
-- **Migration-safe:** read-only dry-run importers for Compose, Dokku and
-  Coolify inputs report environment key names only, check `cap_add` against an
-  allowlist and separate blocking `errors` from non-blocking `warnings`.
+- **Migration-safe:** dry-run importers for Compose, Dokku and Coolify inputs
+  report environment key names only, check `cap_add` against an allowlist and
+  separate blocking `errors` from non-blocking `warnings`. `--apply` creates
+  projects through the running daemon API with partial-create rollback and
+  ephemeral admin session cleanup.
 
 ## Compare at a glance
 
@@ -151,12 +154,13 @@ Prebuilt image example:
 drydock deploy-image my-app --image ghcr.io/acme/my-app:1.4.0
 ```
 
-Compose preview and import, plus read-only dry-run migration preview:
+Compose preview and import, plus normalized dry-run and daemon-API apply:
 
 ```sh
 drydock import compose.yml
 drydock import compose.yml --apply --domain-suffix apps.example.com
 drydock import --from compose compose.yml --dry-run --json
+drydock import --from compose compose.yml --apply --server local
 ```
 
 ## Architecture
@@ -187,7 +191,7 @@ drydockd
    |-- registry credentials for authenticated image pulls
    |-- outbound notification targets
    |-- embedded React dashboard and SSE log stream
-   |-- stdio MCP server, Compose import and read-only dry-run previews
+   |-- stdio MCP server, Compose import and normalized dry-run/apply previews
 ```
 
 Schema v11 adds `project_build_configs.cap_add_json` and
@@ -710,15 +714,19 @@ volumes and deploy resource limits. PostgreSQL, Redis, Valkey and MongoDB
 images are classified as database add-ons. Environment values are imported as
 encrypted project variables and are not shown in the preview.
 
-Normalized read-only previews are available for Compose, Dokku and Coolify
-inputs. These previews never mutate SQLite, Docker or Caddy. `--apply` is not
-implemented for `--from` yet, and omitting `--dry-run` or supplying `--apply`
-exits non-zero with guidance:
+Normalized previews and daemon-API apply are available for Compose, Dokku and
+Coolify inputs. `--dry-run` never mutates SQLite, Docker or Caddy. `--from`
+requires either `--dry-run` or `--apply`; `--apply` creates validated project
+records through the running daemon API using a short-lived admin session that is
+removed on success, failure, timeout or cancellation. `--daemon-url` accepts an explicit
+daemon URL and otherwise uses `DRYDOCK_DAEMON_URL` or the `DRYDOCK_LISTEN`
+fallback used by `drydock prune`:
 
 ```sh
 drydock import --from compose compose.yml --dry-run --json
 drydock import --from dokku /path/to/dokku/app --dry-run --json
 drydock import --from coolify coolify-export.json --dry-run --json
+drydock import --from compose compose.yml --apply --server local --daemon-url http://localhost:8080
 ```
 
 The Compose parser reads YAML services, images, build settings, env key names,
@@ -730,6 +738,17 @@ names and managed database entries. The normalized plan separates blocking
 values redacted, checks `cap_add` against the allowlist `CHOWN`,
 `NET_BIND_SERVICE`, `SETGID` and `SETUID`, and warns about unsupported
 capabilities, privileged services and unsupported Coolify add-ons.
+
+`--apply` defaults `--server` to `local` and reports the resolved target in its
+human and JSON summaries. Apply is rejected before any project creation when
+the plan has blocking errors, an empty Dokku directory has no metadata, a
+service is missing both image and build context, or a project slug is duplicated
+within the plan or already exists. `--skip-existing` explicitly skips existing
+or duplicate slugs. Validated projects are created with the plan's allowlisted
+`cap_add`, volumes, ports, limits and route host. Secret environment values are
+never printed or serialized in summaries or JSON output. If a later project
+create fails, previously created projects are deleted through the daemon API so
+SQLite does not retain orphan records.
 
 API equivalents:
 
@@ -766,6 +785,8 @@ drydock template deploy <id> --name <project> [--domain <domain>] [--dry-run]
 drydock domain check DOMAIN        Check DNS, ports, Caddy and TLS
 drydock import COMPOSE_FILE        Preview or apply a Compose file
 drydock import --from SOURCE PATH --dry-run [--json]  Preview Compose, Dokku or Coolify
+drydock import --from SOURCE PATH --apply [--json] [--server NAME] [--daemon-url URL] [--skip-existing]
+                                                Apply validated projects through the daemon API
 drydock mcp                        Serve MCP tools over stdio
 drydock service <command>          Manage optional database services
 drydock upgrade [flags]            Install a newer GitHub release
@@ -793,6 +814,8 @@ drydock template deploy umami --name analytics --dry-run
 drydock domain check app.example.com --json
 drydock import compose.yml --apply
 drydock import --from coolify coolify-export.json --dry-run --json
+drydock import --from compose compose.yml --apply --server local
+drydock import --from compose compose.yml --apply --skip-existing
 drydock prune --server edge-agent --dry-run
 drydock backup --out /var/lib/drydock/drydock-backup.db
 drydock backup list
@@ -984,7 +1007,7 @@ Drydock uses about 17.5 MiB idle VmRSS and about 17.8 MiB peak VmRSS on a 955 Mi
 
 ### How do you migrate from Docker Compose, Dokku, or Coolify?
 
-Run `drydock import --from compose|dokku|coolify <path> --dry-run` to preview a normalized migration plan. The preview is read-only, redacts environment values, separates errors from warnings and checks `cap_add` against an allowlist; add `--json` for JSON output. Applying `--from` imports is not implemented yet.
+Run `drydock import --from compose|dokku|coolify <path> --dry-run` to preview a normalized migration plan, or add `--apply` to create validated project records through the running daemon API. Dry-run previews are read-only, redact environment values, separate errors from warnings and check `cap_add` against an allowlist; add `--json` for JSON output, `--server NAME` to target a node (default `local`) and `--skip-existing` to skip existing or duplicate slugs.
 
 ### Does Drydock require Docker Swarm or Postgres?
 
@@ -1042,7 +1065,12 @@ Drydock runs one control plane with no built-in high-availability database; opti
 - GitHub flows require a publicly reachable HTTPS panel domain for webhooks.
 - Compose import records local build contexts but deploys source from Git.
   Connect a repository before deploying a build-only service.
-- Read-only `--from` importers are preview-only until `--apply` is implemented.
+- Normalized `--from` apply creates project records through the daemon API and
+  requires the daemon and an initialized admin user. Rollback deletes partial
+  creates from that apply; it does not undo successful earlier commands.
+- `--from` apply does not import environment variable values; summaries report
+  environment key names only. `--from ... --apply` does not deploy apps or run
+  templates.
 - `mode="agent"` has been verified on local loopback; a real second-VPS
   cross-host SSH/WAN test is still pending.
 

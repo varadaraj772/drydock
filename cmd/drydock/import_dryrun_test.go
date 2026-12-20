@@ -126,15 +126,10 @@ func TestImportFromRequiresDryRunAndReportsMalformedInput(t *testing.T) {
 	if err := os.WriteFile(composePath, []byte("services:\n  web:\n    image: nginx:1.27\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"--from", "compose", composePath},
-		{"--from", "compose", composePath, "--apply"},
-	} {
-		err := importCmd(cfg, args)
-		if err == nil || !strings.Contains(err.Error(), "--dry-run") ||
-			!strings.Contains(err.Error(), "--apply") {
-			t.Fatalf("args %v error = %v, want clear --dry-run/--apply guidance", args, err)
-		}
+	args := []string{"--from", "compose", composePath}
+	if err := importCmd(cfg, args); err == nil || !strings.Contains(err.Error(), "--dry-run") ||
+		!strings.Contains(err.Error(), "--apply") {
+		t.Fatalf("args %v error = %v, want clear --dry-run/--apply guidance", args, err)
 	}
 	if err := importCmd(cfg, []string{"--from", "unknown", composePath, "--dry-run"}); err == nil ||
 		!strings.Contains(err.Error(), "unsupported source") {

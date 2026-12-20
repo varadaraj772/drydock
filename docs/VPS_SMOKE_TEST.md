@@ -211,6 +211,7 @@ sudo drydock domain check drydock.example.com --json
 printf 'services:\n  web:\n    image: nginx:1.27\n    ports: ["8080:80"]\n' > /tmp/drydock-compose.yml
 sudo drydock import /tmp/drydock-compose.yml --json
 sudo drydock import --from compose /tmp/drydock-compose.yml --dry-run --json
+sudo drydock import --from compose /tmp/drydock-compose.yml --apply --server local --daemon-url http://localhost:8080 --json
 ```
 
 Confirm:
@@ -221,6 +222,7 @@ Confirm:
 - the Compose preview lists the application and does not print environment values
 - `drydock import` defaults to a dry run and requires `--apply` to create state
 - `drydock import --from compose ... --dry-run --json` returns a normalized plan with separate `errors` and `warnings` arrays and makes no state changes
+- `drydock import --from compose ... --apply --json` creates the validated project through the daemon API, reports the resolved server, preserves allowlisted `cap_add`, and leaves zero temporary admin sessions
 
 Verify optional database services:
 
@@ -445,8 +447,24 @@ Confirm:
   `privileged`, and warns about the unsupported Coolify MySQL add-on
 - environment key names appear, while `smoke-secret` never appears in human or
   JSON output
-- missing `--dry-run` and `--from ... --apply` exit non-zero with guidance
-- SQLite rows, Docker containers/networks and Caddy routes are unchanged
+- omitting both `--dry-run` and `--apply` exits non-zero with guidance
+- `--dry-run` leaves SQLite rows, Docker containers/networks and Caddy routes unchanged
+- `--apply` rejects blocking plan errors, empty Dokku directories, missing image/build context and duplicate or existing slugs unless `--skip-existing` is passed
+- a deliberate failure after a partial project create rolls back created projects through the daemon API and leaves zero temporary admin sessions
+
+To verify normalized apply through the daemon API on loopback, create a temporary
+Compose fixture with an allowlisted `cap_add` and synthetic environment marker,
+then run:
+
+```sh
+sudo drydock import --from compose /tmp/drydock-import-smoke/compose.yml \
+  --apply --server local --daemon-url http://localhost:8080 --json
+```
+
+Confirm the summary reports `server_id: local`, created project records with
+the expected route and allowlisted `cap_add`, no plaintext environment values,
+zero temporary admin sessions, and that applying the same fixture again fails
+unless `--skip-existing` is supplied.
 
 Verify v0.3.2 agent prune routing through the running daemon on local loopback:
 

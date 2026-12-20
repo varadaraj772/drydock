@@ -24,8 +24,11 @@ func importCmd(cfg config.Config, args []string) error {
 	from := fs.String("from", "", "normalized source importer: compose, dokku or coolify")
 	dryRun := fs.Bool("dry-run", false, "preview only (default)")
 	apply := fs.Bool("apply", false, "create projects, env vars and database services")
-	jsonOut := fs.Bool("json", false, "emit the preview as JSON")
+	jsonOut := fs.Bool("json", false, "emit the preview or apply summary as JSON")
 	domainSuffix := fs.String("domain-suffix", "", "optional DNS suffix for generated project routes")
+	serverName := fs.String("server", "local", "target server name or ID for --apply (default local)")
+	daemonURL := fs.String("daemon-url", "", "drydockd HTTP API URL for --apply")
+	skipExisting := fs.Bool("skip-existing", false, "skip existing or duplicate project slugs during --apply")
 	fs.StringVar(&cfg.DBPath, "db", cfg.DBPath, "SQLite database path")
 	fs.StringVar(&cfg.MasterKeyPath, "master-key", cfg.MasterKeyPath, "AES master key path")
 	fs.StringVar(&cfg.DataDir, "data-dir", cfg.DataDir, "data directory")
@@ -37,17 +40,24 @@ func importCmd(cfg config.Config, args []string) error {
 		return err
 	}
 	if len(positional) != 1 {
-		return errors.New("usage: drydock import [--from <compose|dokku|coolify>] <path> [--dry-run|--apply]")
+		return errors.New("usage: drydock import [--from <compose|dokku|coolify>] <path> [--dry-run|--apply] [--server NAME] [--daemon-url URL] [--skip-existing]")
 	}
 	if *dryRun && *apply {
 		return errors.New("--dry-run and --apply are mutually exclusive")
 	}
 	if source := strings.TrimSpace(*from); source != "" {
-		if *apply {
-			return fmt.Errorf("--apply is not implemented for --from %s imports yet; run with --dry-run", source)
+		if !*dryRun && !*apply {
+			return fmt.Errorf("--from %s requires --dry-run or --apply", source)
 		}
-		if !*dryRun {
-			return fmt.Errorf("--from %s requires --dry-run; --apply is not implemented yet", source)
+		if *apply {
+			plan, err := importplan.Load(source, positional[0])
+			if err != nil {
+				return err
+			}
+			return runNormalizedImportApply(context.Background(), cfg, plan, importApplyOptions{
+				Server: *serverName, DaemonURL: *daemonURL, DomainSuffix: *domainSuffix,
+				JSON: *jsonOut, SkipExisting: *skipExisting,
+			})
 		}
 		return runNormalizedImport(source, positional[0], *jsonOut)
 	}

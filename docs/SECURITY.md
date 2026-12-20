@@ -88,9 +88,9 @@ Restrict host access and keep Docker patched.
 - Administrative routes for GitHub, registries, notifications, Compose import,
   domain checks, garbage collection, server management, backup configuration
   and state restore are restricted to administrators. Template listing and
-  deployment require an authenticated session. Server-targeted prune through
-  the daemon API stays admin-only, and the CLI removes its short-lived admin
-  session after use.
+  deployment require an authenticated session. Server-targeted prune and
+  normalized `import --apply` through the daemon API stay admin-only, and the
+  CLI removes its short-lived admin session after use.
 - `GET /api/agent/connect` requires a valid Bearer join token whose SHA-256
   hash matches an agent-mode `servers` row. Missing, malformed and invalid
   tokens are rejected before WebSocket upgrade.
@@ -118,6 +118,13 @@ Restrict host access and keep Docker patched.
   and non-blocking `warnings` are emitted separately, and `cap_add` entries are
   checked against the allowlist `CHOWN`, `NET_BIND_SERVICE`, `SETGID` and
   `SETUID`.
+- `drydock import --from ... --apply` performs apply preflight locally, then
+  creates projects through the daemon API using a short-lived admin session
+  that is removed after success or failure. Failed partial creates are rolled
+  back through the daemon delete API. Apply summaries and JSON output include
+  environment key names only and never raw environment values. Apply preflight
+  rejects blocking plan errors, empty Dokku directories, missing image/build
+  context and duplicate or existing slugs unless `--skip-existing` is set.
 
 ## Log redaction
 

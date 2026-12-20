@@ -323,3 +323,92 @@ func TestLoadDispatchesAndRejectsUnknownSource(t *testing.T) {
 		t.Fatal("missing file accepted")
 	}
 }
+
+func TestValidateApplyPreconditions(t *testing.T) {
+	t.Run("valid compose", func(t *testing.T) {
+		plan, err := importplan.ParseCompose([]byte(`services:
+  web:
+    image: nginx:1.27
+  worker:
+    build:
+      context: ./worker
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := importplan.ValidateApply(plan); err != nil {
+			t.Fatalf("ValidateApply valid compose: %v", err)
+		}
+	})
+	t.Run("blocking plan", func(t *testing.T) {
+		plan, err := importplan.ParseCompose([]byte(`services:
+  broken:
+    environment:
+      SYNTHETIC_BLOCKER: value
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = importplan.ValidateApply(plan)
+		if err == nil || !strings.Contains(err.Error(), "blocking") || !strings.Contains(err.Error(), "broken") {
+			t.Fatalf("ValidateApply blocking error = %v", err)
+		}
+	})
+	t.Run("missing image and build context", func(t *testing.T) {
+		plan, err := importplan.ParseCompose([]byte("services:\n  empty-build:\n    build: {}\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = importplan.ValidateApply(plan)
+		if err == nil || !strings.Contains(err.Error(), "missing both image and build context") {
+			t.Fatalf("ValidateApply missing build context error = %v", err)
+		}
+	})
+	t.Run("empty dokku directory", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "emptyapp")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := importplan.ParseDokku(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = importplan.ValidateApply(plan)
+		if err == nil || !strings.Contains(err.Error(), "empty Dokku") {
+			t.Fatalf("ValidateApply empty dokku error = %v", err)
+		}
+		encoded, _ := json.Marshal(plan)
+		if strings.Contains(string(encoded), "dokkuMetadata") {
+			t.Fatalf("internal Dokku metadata leaked into JSON: %s", encoded)
+		}
+	})
+	t.Run("valid dokku metadata", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "app")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "VHOST"), []byte("app.example.com\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		plan, err := importplan.ParseDokku(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := importplan.ValidateApply(plan); err != nil {
+			t.Fatalf("ValidateApply valid dokku: %v", err)
+		}
+	})
+	t.Run("unsupported cap_add", func(t *testing.T) {
+		plan := &importplan.Plan{
+			Source: "compose",
+			Services: []importplan.Service{{
+				Name: "web", SourceType: "image", Image: "nginx:1.27",
+				CapAdd: []string{"SYS_ADMIN"},
+			}},
+		}
+		err := importplan.ValidateApply(plan)
+		if err == nil || !strings.Contains(err.Error(), "unsupported cap_add") {
+			t.Fatalf("ValidateApply cap_add error = %v", err)
+		}
+	})
+}

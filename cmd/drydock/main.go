@@ -97,10 +97,13 @@ Prune flags:
   --daemon-url URL      drydockd HTTP API URL for agent nodes
 
 Import flags:
-  --from SOURCE         Read-only normalized source: compose, dokku or coolify
+  --from SOURCE         Normalized source: compose, dokku or coolify
   --dry-run             Preview without mutating SQLite, Docker or Caddy
-  --apply               Apply a Compose import (not supported with --from yet)
-  --json                Emit the normalized preview as JSON
+  --apply               Apply validated Compose, Dokku or Coolify projects via daemon API
+  --json                Emit the normalized preview or apply summary as JSON
+  --server NAME         Target server name or ID for --apply (default local)
+  --daemon-url URL      drydockd HTTP API URL for --apply
+  --skip-existing       Skip existing or duplicate project slugs during --apply
 
 Restore flags:
   --in PATH           TOML source, or - for stdin

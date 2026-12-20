@@ -32,8 +32,10 @@ func ParseDokku(path string) (*Plan, error) {
 			appName = "app"
 		}
 		service := Service{Name: appName, SourceType: "git", Build: true}
-		if err := parseDokkuFile(path, base, &service, plan, appName); err != nil {
+		if found, err := parseDokkuFile(path, base, &service, plan, appName); err != nil {
 			plan.addError("%s: %v", appName, err)
+		} else {
+			service.dokkuMetadata = found
 		}
 		plan.Services = append(plan.Services, service)
 		plan.normalize()
@@ -61,14 +63,14 @@ func ParseDokku(path string) (*Plan, error) {
 			appName = "app"
 		}
 		service := Service{Name: appName, SourceType: "git", Build: true}
-		parseDokkuAppDir(path, &service, plan, appName)
+		service.dokkuMetadata = parseDokkuAppDir(path, &service, plan, appName)
 		plan.Services = append(plan.Services, service)
 	} else {
 		sort.Strings(subdirs)
 		for _, name := range subdirs {
 			appPath := filepath.Join(path, name)
 			service := Service{Name: name, SourceType: "git", Build: true}
-			parseDokkuAppDir(appPath, &service, plan, name)
+			service.dokkuMetadata = parseDokkuAppDir(appPath, &service, plan, name)
 			plan.Services = append(plan.Services, service)
 		}
 	}
@@ -76,8 +78,9 @@ func ParseDokku(path string) (*Plan, error) {
 	return plan, nil
 }
 
-func parseDokkuAppDir(dir string, service *Service, plan *Plan, appName string) {
+func parseDokkuAppDir(dir string, service *Service, plan *Plan, appName string) bool {
 	files := []string{"VHOST", "DOMAINS", "domains", "ENV", ".env", "env", "VOLUMES", "volumes"}
+	found := false
 	for _, name := range files {
 		path := filepath.Join(dir, name)
 		info, err := os.Stat(path)
@@ -91,35 +94,47 @@ func parseDokkuAppDir(dir string, service *Service, plan *Plan, appName string) 
 		if info.IsDir() {
 			continue
 		}
-		if err := parseDokkuFile(path, name, service, plan, appName); err != nil {
+		fileFound, err := parseDokkuFile(path, name, service, plan, appName)
+		if err != nil {
 			plan.addError("%s: %v", appName, err)
+			continue
+		}
+		if fileFound {
+			found = true
 		}
 	}
 	if service.Name == "" {
 		service.Name = appName
 	}
+	return found
 }
 
-func parseDokkuFile(path, name string, service *Service, plan *Plan, appName string) error {
+func parseDokkuFile(path, name string, service *Service, plan *Plan, appName string) (bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", name, err)
+		return false, fmt.Errorf("read %s: %w", name, err)
 	}
+	found := false
 	lines := strings.Split(string(data), "\n")
 	switch name {
 	case "VHOST", "DOMAINS", "domains":
 		for _, line := range lines {
-			service.Domains = append(service.Domains, splitDomains(line)...)
+			domains := splitDomains(line)
+			if len(domains) > 0 {
+				found = true
+				service.Domains = append(service.Domains, domains...)
+			}
 		}
 	case "VOLUMES", "volumes":
 		for _, line := range lines {
 			line = cleanLine(line)
 			if line != "" {
+				found = true
 				service.Volumes = append(service.Volumes, line)
 			}
 		}
 	case "ENV", ".env", "env":
-		parseDokkuEnvLines(lines, service, plan, appName)
+		found = parseDokkuEnvLines(lines, service, plan, appName)
 	default:
 		// Generic Dokku metadata file: support KEY=VALUE hints for
 		// domains, volumes and env keys.
@@ -128,6 +143,7 @@ func parseDokkuFile(path, name string, service *Service, plan *Plan, appName str
 			if line == "" {
 				continue
 			}
+			found = true
 			if strings.HasPrefix(strings.ToLower(line), "export ") {
 				line = strings.TrimSpace(line[len("export "):])
 			}
@@ -154,15 +170,17 @@ func parseDokkuFile(path, name string, service *Service, plan *Plan, appName str
 			}
 		}
 	}
-	return nil
+	return found, nil
 }
 
-func parseDokkuEnvLines(lines []string, service *Service, plan *Plan, appName string) {
+func parseDokkuEnvLines(lines []string, service *Service, plan *Plan, appName string) bool {
+	found := false
 	for lineNo, raw := range lines {
 		line := cleanLine(raw)
 		if line == "" {
 			continue
 		}
+		found = true
 		if strings.HasPrefix(strings.ToLower(line), "export ") {
 			line = strings.TrimSpace(line[len("export "):])
 		}
@@ -180,6 +198,7 @@ func parseDokkuEnvLines(lines []string, service *Service, plan *Plan, appName st
 		}
 		service.EnvKeys = append(service.EnvKeys, key)
 	}
+	return found
 }
 
 func cleanLine(line string) string {

@@ -1,21 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
-	"github.com/varadaraj772/drydock/internal/auth"
 	"github.com/varadaraj772/drydock/internal/config"
 	"github.com/varadaraj772/drydock/internal/db"
 	"github.com/varadaraj772/drydock/internal/prune"
@@ -60,69 +54,27 @@ func pruneAgentViaDaemon(ctx context.Context, database *db.DB, cfg config.Config
 	dryRun, includeCache bool, daemonURL string,
 ) (prune.Report, error) {
 	var report prune.Report
-	users, err := database.ListUsers(ctx)
+	session, err := newEphemeralAdminSession(ctx, database, cfg, daemonURL)
 	if err != nil {
+		if errors.Is(err, errNoDaemonAdmin) {
+			return report, fmt.Errorf("agent node %s requires an initialized admin user for daemon API authentication", server.Name)
+		}
 		return report, err
 	}
-	var admin *db.User
-	for i := range users {
-		if users[i].Role == "admin" {
-			admin = &users[i]
-			break
-		}
-	}
-	if admin == nil {
-		return report, fmt.Errorf("agent node %s requires an initialized admin user for daemon API authentication", server.Name)
-	}
-	tokenBytes := make([]byte, 32)
-	if _, err := rand.Read(tokenBytes); err != nil {
-		return report, fmt.Errorf("generate daemon session: %w", err)
-	}
-	token := base64.RawURLEncoding.EncodeToString(tokenBytes)
-	tokenHash := auth.TokenHash(token)
-	if _, err := database.CreateSession(ctx, admin.ID, tokenHash, time.Now().Add(2*time.Minute)); err != nil {
-		return report, fmt.Errorf("create daemon session: %w", err)
-	}
-	defer func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = database.DeleteSession(cleanupCtx, tokenHash)
-	}()
+	defer session.Close()
 
-	base := daemonAPIURL(cfg, daemonURL)
-	payload, err := json.Marshal(struct {
+	payload := struct {
 		DryRun            bool   `json:"dry_run"`
 		IncludeBuildCache bool   `json:"include_build_cache"`
 		Server            string `json:"server"`
-	}{DryRun: dryRun, IncludeBuildCache: includeCache, Server: server.ID})
-	if err != nil {
-		return report, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/system/prune", bytes.NewReader(payload))
-	if err != nil {
-		return report, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
-	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Do(req)
+	}{DryRun: dryRun, IncludeBuildCache: includeCache, Server: server.ID}
+	body, status, err := session.Do(ctx, http.MethodPost, "/api/system/prune", payload)
 	if err != nil {
 		return report, fmt.Errorf("agent node %s is unavailable: cannot reach drydockd at %s: %w (is drydockd running?)",
-			server.Name, base, err)
+			server.Name, session.baseURL, err)
 	}
-	defer resp.Body.Close()
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if readErr != nil {
-		return report, fmt.Errorf("read daemon prune response: %w", readErr)
-	}
-	if resp.StatusCode != http.StatusOK {
-		var errResp struct {
-			Error string `json:"error"`
-		}
-		if json.Unmarshal(body, &errResp) == nil && strings.TrimSpace(errResp.Error) != "" {
-			return report, errors.New(errResp.Error)
-		}
-		return report, fmt.Errorf("daemon prune API returned %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	if status != http.StatusOK {
+		return report, daemonResponseError(body, status, "prune")
 	}
 	if err := json.Unmarshal(body, &report); err != nil {
 		return report, fmt.Errorf("decode daemon prune report: %w", err)
